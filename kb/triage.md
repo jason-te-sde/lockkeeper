@@ -5,7 +5,8 @@
 ## What a bug report needs
 
 Every bug report states the steps to reproduce, the expected result, the actual result and the
-environment. A report without steps to reproduce is sent back to the reporter with a question.
+environment. A report that lacks some of these is still filed: its description lists what is
+missing, and the triager follows up with the reporter.
 
 ## Severity versus priority
 

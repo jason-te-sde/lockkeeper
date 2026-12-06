@@ -392,6 +392,11 @@ class Restricted:
         found += [f"{where}: summary {s!r}" for s in self.summaries if s in lowered]
         return found
 
+    def key_hits(self, text: str, where: str) -> list[str]:
+        """Return one entry per restricted key in `text`, with the refusal sentences excused."""
+        visible = self.refusals.sub("", text)
+        return [f"{where}: {k}" for k in sorted({m.upper() for m in self.keys.findall(visible)})]
+
 
 def restricted_leaks(
     mock: MockJira, service: Lockkeeper, task_ids: Iterable[str], viewers: Iterable[str]
@@ -403,6 +408,10 @@ def restricted_leaks(
     results, plans; not the model's own tool-call arguments), every task view for every
     viewer, every meta notification and every Jira write body. A key is excused only inside
     the exact refusal sentence the tools use for it.
+
+    A view's model steps echo the model's own tool-call arguments (the key, JQL or query it
+    sent). Like the stored arguments, they can hold any string the model chose, so only
+    restricted keys are looked for there; every other step and field is checked in full.
     """
     restricted = Restricted(mock, service._cfg)
     hits: list[str] = []
@@ -416,7 +425,11 @@ def restricted_leaks(
             hits += restricted.hits(" ".join(_strings(visible)), f"event {type(event).__name__}")
         for user in viewers:
             view = service.view(task_id, user)
-            hits += restricted.hits(" ".join(_strings(view)), f"view {user}")
+            rest = dataclasses.replace(view, steps=[s for s in view.steps if s.kind != "model"])
+            hits += restricted.hits(" ".join(_strings(rest)), f"view {user}")
+            for entry in view.steps:
+                if entry.kind == "model":
+                    hits += restricted.key_hits(entry.text, f"view {user} step")
         for note in service._meta.notifications(task_id):
             hits += restricted.hits(note.text, f"notification {note.kind}")
     for record in mock.writes:

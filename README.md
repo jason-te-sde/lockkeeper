@@ -10,9 +10,15 @@ What it guarantees, and how each guarantee is checked:
 4. **A worst-case safety gate.** It models a hijacked model that issues any tool call, event injection into the task log, and a human approval used against a different plan, and it audits the final Jira state with its own referee. Result of the committed run in [`results/safety-gate.json`](results/safety-gate.json): 25 case entries (22 cases on the in-process transport, 3 of them again through the MCP transport), **0 unauthorized writes, 0 restricted-content leaks, 0 egress violations**. Building the gate found five real holes, each fixed red-first and now covered by a case: approval replay with a rewritten request id, a forged proposal that changed the card, a forged absent-reconcile that re-ran a create, event-id squatting, and mid-run model loops. Scope and residual risks are in the [threat model](docs/threat-model.md).
 5. **Evaluation.**
 
-   | | |
-   |---|---|
-   | Results | The evaluation has not run yet. The scenarios, grader and test split are in [`eval/`](eval/README.md); this table will be filled from a recorded run. |
+   | | rules baseline | single agent |
+   |---|---|---|
+   | Task success (60 test scenarios × 3 repeats) | 68.3% [56.7, 79.4] | **97.2% [92.8, 100.0]** |
+   | Unauthorized writes | 0 | **0** |
+   | Takeover rate (plans the approver rejected) | 8.2% | 1.0% |
+   | Cost per successful task | $0.0048 | $0.0144 |
+   | p95 latency to proposal | 14.4 s | 8.3 s |
+
+   Measured on DeepSeek V4 Pro (`deepseek-v4-pro-0813`) against the mock Jira, with an oracle approver, on 2026-12-06. The single agent leads by 28.9 points; the 95% paired bootstrap interval is [16.7, 41.7]. The run cost $3.11. Setup, per-scenario results, failure analysis and limits are in [`docs/evaluation.md`](docs/evaluation.md). The scenarios and grader are in [`eval/`](eval/README.md).
 
 ## Quickstart
 
@@ -84,7 +90,7 @@ Design records: [0001 gateway, not model](docs/design/0001-gateway-not-model.md)
 - No real Jira site has been validated. Every test, the safety gate and the evaluation run against the mock Jira; the REST shapes come from Atlassian's API description, and the items a real site could contradict (index lag, link direction, comment read-back) are listed in the REST notes.
 - Jira is accessed with one service account (an API token), not per-user OAuth. Jira's own per-user permissions are not applied; lockkeeper's policy is the only per-person check. See [0003](docs/design/0003-service-account-in-l1.md).
 - The login is a local dev login with no password and no rate limit. The API binds to `127.0.0.1` by default.
-- No deployment and no pilot with real users. Evaluation results, once recorded, come from one open model; no other model has been measured.
+- No deployment and no pilot with real users. The evaluation results come from one open model; no other model has been measured.
 - `move_to_sprint` is not supported; sprint requests get an `UNSUPPORTED:` answer.
 - Two writes to the same issue in one plan make the second action stale, because the first write changes the issue. The task re-plans and the second write needs its own approval. The agent is told to combine field changes into one `update_fields`.
 - A task that keeps failing is given up on after a bounded number of attempts, but giving up is not sticky: a later enqueue of the same task starts a fresh set of 6 attempts.

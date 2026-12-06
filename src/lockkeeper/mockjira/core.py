@@ -565,6 +565,29 @@ class MockJira:
                     errors[name] = "The issue type selected is invalid."
         return values, errors
 
+    @staticmethod
+    def _label_ops(raw: Any, current: list[str]) -> tuple[list[str] | None, dict[str, str]]:
+        """Apply `update.labels` add/remove operations, in order, to the current labels."""
+        if raw is None:
+            return None, {}
+        if not isinstance(raw, dict) or set(raw) - {"labels"}:
+            return None, {"update": "Only the 'labels' field supports update operations here."}
+        ops = raw.get("labels")
+        if not isinstance(ops, list):
+            return None, {"labels": "Update operations must be a list."}
+        labels = list(current)
+        for op in ops:
+            if not isinstance(op, dict) or len(op) != 1 or next(iter(op)) not in ("add", "remove"):
+                return None, {"labels": f"Unsupported label operation {op!r}."}
+            verb, label = next(iter(op.items()))
+            if not isinstance(label, str) or not label or re.search(r"\s", label):
+                return None, {"labels": f"The label {label!r} is invalid: no blanks or spaces."}
+            if verb == "add" and label not in labels:
+                labels.append(label)
+            if verb == "remove":
+                labels = [x for x in labels if x != label]
+        return labels, {}
+
     # -- writes --------------------------------------------------------------------------------
 
     def _create(self, _m: re.Match[str], _q: Mapping[str, str], body: JSON) -> MockResponse:
@@ -619,14 +642,21 @@ class MockJira:
         issue = self._issue(m)
         if issue is None:
             return _err(404, _NOT_VISIBLE)
-        fields = _dict(body).get("fields")
+        raw = _dict(body)
+        fields = raw.get("fields", {} if "update" in raw else None)
         if not isinstance(fields, dict):
             return _err(400, "Request body must be an object with a 'fields' object.")
         values, errors = self._fields(fields, _EDIT_FIELDS)
+        labels, label_errors = self._label_ops(
+            raw.get("update"), values.get("labels", issue.labels)
+        )
+        errors.update(label_errors)
         if errors:
             return _err(400, errors=errors)
         for name, v in values.items():
             setattr(issue, name, v)
+        if labels is not None:
+            issue.labels = labels
         self._stamp(issue)
         return MockResponse(204)
 

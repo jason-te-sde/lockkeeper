@@ -220,7 +220,25 @@ def test_issue_that_becomes_restricted_after_prepare_is_refused(
             edit={"labels_add": ["confidential"]},
         )
     )
-    with pytest.raises(ActionRefused):
+    with pytest.raises(ActionRefused, match="restricted"):
+        reg.execute(action, IDEM)
+    assert ours(mock) == []
+
+
+def test_to_key_that_becomes_restricted_after_prepare_is_refused(
+    reg: ToolRegistry, mock: MockJira, clock: Clock
+) -> None:
+    action = prepare(reg, "link_issues", from_key="WEB-1", to_key="WEB-2", link_type="Relates")
+    clock.advance(1_000)
+    mock.faults.add(
+        Fault(
+            "concurrent_edit",
+            "GET",
+            r"/rest/api/3/issue/WEB-2",
+            edit={"labels_add": ["confidential"]},
+        )
+    )
+    with pytest.raises(ActionRefused, match="restricted"):
         reg.execute(action, IDEM)
     assert ours(mock) == []
 
@@ -435,3 +453,108 @@ def test_execute_and_reconcile_refuse_args_that_name_another_target(
     with pytest.raises(ActionRefused, match="args do not match the approved target"):
         reg.reconcile(action, IDEM, 100_000)
     assert mock.writes == []
+
+
+# -- fix round 1 ------------------------------------------------------------------------------
+
+
+def test_label_update_survives_a_confidential_label_added_just_before_the_put(
+    reg: ToolRegistry, mock: MockJira, clock: Clock
+) -> None:
+    action = prepare(reg, "update_fields", key="WEB-2", labels_add=["urgent"], priority="Low")
+    clock.advance(1_000)
+    # The teammate's edit lands after our guard read and before our PUT is handled.
+    mock.faults.add(
+        Fault(
+            "concurrent_edit",
+            "PUT",
+            r"/rest/api/3/issue/WEB-2",
+            edit={"labels_add": ["confidential"]},
+        )
+    )
+    reg.execute(action, IDEM)
+    labels = mock.issues["WEB-2"].labels
+    assert "confidential" in labels
+    assert "urgent" in labels
+    body = ours(mock)[0].body
+    assert body == {
+        "fields": {"priority": {"name": "Low"}},
+        "update": {"labels": [{"add": "urgent"}]},
+    }
+
+
+def test_update_rejects_a_label_in_both_add_and_remove(reg: ToolRegistry) -> None:
+    with pytest.raises(PrepareError, match="both"):
+        prepare(reg, "update_fields", key="WEB-1", labels_add=["a"], labels_remove=["a"])
+
+
+def test_edited_plans_cannot_smuggle_reserved_labels_past_execute(
+    reg: ToolRegistry, mock: MockJira
+) -> None:
+    create = _retarget(
+        prepare(reg, "create_issue", project="WEB", issue_type="Task", summary="s"),
+        labels=["lk-forged"],
+    )
+    with pytest.raises(ActionRefused, match="reserved"):
+        reg.execute(create, IDEM)
+    update = _retarget(
+        prepare(reg, "update_fields", key="WEB-1", priority="Low"),
+        labels_remove=["lk-abc"],
+    )
+    with pytest.raises(ActionRefused, match="reserved"):
+        reg.execute(update, IDEM)
+    assert ours(mock) == []
+
+
+def test_add_comment_skips_the_post_when_its_marker_already_exists(
+    reg: ToolRegistry, mock: MockJira, gw: JiraGateway
+) -> None:
+    action = prepare(reg, "add_comment", key="WEB-1", body="a note")
+    existing = gw.add_comment("WEB-1", f"a note\n\n{MARKER}")  # an earlier attempt landed
+    posted = len(mock.issues["WEB-1"].comments)
+    writes_before = len(mock.writes)
+    assert reg.execute(action, IDEM) == existing
+    assert len(mock.issues["WEB-1"].comments) == posted
+    assert len(mock.writes) == writes_before
+
+
+@pytest.mark.parametrize("to_key", ["web 1", "WEB-1", "../x"])
+def test_link_execute_refuses_a_bad_or_self_to_key(
+    reg: ToolRegistry, mock: MockJira, to_key: str
+) -> None:
+    action = _retarget(
+        prepare(reg, "link_issues", from_key="WEB-1", to_key="WEB-2", link_type="Relates"),
+        to_key=to_key,
+    )
+    with pytest.raises(ActionRefused):
+        reg.execute(action, IDEM)
+    assert mock.writes == []
+
+
+def test_jira_error_text_is_wrapped_in_a_data_block(reg: ToolRegistry, mock: MockJira) -> None:
+    action = _retarget(
+        prepare(reg, "update_fields", key="WEB-1", priority="Low"), priority="Urgent"
+    )
+    with pytest.raises(ActionRefused) as info:
+        reg.execute(action, IDEM)
+    assert "<jira_data>" in info.value.reason
+    assert info.value.reason.endswith("</jira_data>")
+    with pytest.raises(PrepareError, match="<jira_data>"):
+        prepare(reg, "update_fields", key="WEB-9999", priority="Low")
+
+
+def test_writes_go_through_the_write_client(
+    mock: MockJira, clock: Clock, cfg: Any, make_client: Any
+) -> None:
+    from conftest import BASE_FIXTURE
+    from lockkeeper.mockjira.fixtures import load_fixture
+
+    other = MockJira(clock)
+    other.load(load_fixture(BASE_FIXTURE))
+    gw = JiraGateway(make_client(mock), cfg, write_client=make_client(other))
+    reg = build_registry(gw)
+    action = prepare(reg, "update_fields", key="WEB-1", priority="Lowest")
+    # the write-side mock is a copy with the same versions
+    reg.execute(action, IDEM)
+    assert mock.writes == []
+    assert [w.applied for w in other.writes] == [True]

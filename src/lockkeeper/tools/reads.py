@@ -14,33 +14,38 @@ from lockkeeper.jira.guard import JqlRejected
 MAX_RESULT_CHARS = 8_000
 TRUNCATED = "[truncated]"
 DATA_TAG = "jira_data"
+_CLOSER = re.compile(r"<[\s\u200b-\u200f\u2028\u2029\u2060\ufeff]*/")
 
 
 def escape_untrusted(text: str, tag: str) -> str:
-    r"""Neutralise closing tags so text cannot end its data block early.
+    r"""Neutralise every closing-tag opener so text cannot end its data block early.
 
-    Any `<`, optional blanks, `/`, optional blanks, then the tag name (case-insensitive) is
-    rewritten to `<\\/tag`. The escaped text no longer parses as a closing tag. Readers see a
-    backslash where the slash was; nothing else changes.
+    Each `<` followed by optional blanks or zero-width characters and a `/` becomes `<\/`, whatever
+    tag follows. Readers see a backslash where the slash was; nothing else changes. `tag` is
+    kept in the signature so callers state which block they are escaping for.
     """
-    return re.sub(rf"<\s*/\s*({re.escape(tag)})", r"<\\/\1", text, flags=re.IGNORECASE)
+    del tag
+    return _CLOSER.sub(r"<\\/", text)
 
 
-def wrap_untrusted(tag: str, text: str) -> str:
-    """Return text, escaped, inside `<tag>` and `</tag>` on lines of their own."""
-    return f"<{tag}>\n{escape_untrusted(text, tag)}\n</{tag}>"
+def wrap_untrusted(tag: str, text: str, *, limit: int | None = None) -> str:
+    """Return text, escaped, inside `<tag>` and `</tag>` on lines of their own.
+
+    With `limit`, the inner text is cut so the whole result fits in `limit` characters, and
+    `[truncated]` follows the closing tag.
+    """
+    inner = escape_untrusted(text, tag)
+    head, tail = f"<{tag}>\n", f"\n</{tag}>"
+    whole = head + inner + tail
+    if limit is None or len(whole) <= limit:
+        return whole
+    room = limit - len(head) - len(tail) - len("\n" + TRUNCATED)
+    return head + inner[: max(room, 0)] + tail + "\n" + TRUNCATED
 
 
-def wrap_jira_data(text: str) -> str:
+def wrap_jira_data(text: str, *, limit: int | None = None) -> str:
     """Wrap Jira text in a `<jira_data>` block."""
-    return wrap_untrusted(DATA_TAG, text)
-
-
-def truncate(text: str) -> str:
-    """Cut a result to `MAX_RESULT_CHARS` characters, ending with `[truncated]`."""
-    if len(text) <= MAX_RESULT_CHARS:
-        return text
-    return text[: MAX_RESULT_CHARS - len(TRUNCATED)] + TRUNCATED
+    return wrap_untrusted(DATA_TAG, text, limit=limit)
 
 
 class SearchArgs(BaseModel):
@@ -90,7 +95,7 @@ def read_tools(gw: JiraGateway) -> list[object]:
         lines = [
             f"{i.key} [{_line(i.status)}] {_line(i.summary)} — {site}/browse/{i.key}" for i in found
         ]
-        return truncate(wrap_jira_data("\n".join(lines)))
+        return wrap_jira_data("\n".join(lines), limit=MAX_RESULT_CHARS)
 
     @tool(level="read", name="get_issue")
     def get_issue(args: GetArgs) -> str:
@@ -107,7 +112,9 @@ def read_tools(gw: JiraGateway) -> list[object]:
         except JiraError as exc:
             raise ToolCallFailed(_unavailable(exc)) from exc
         i = detail.issue
-        links = "; ".join(f"{k.type} ({k.direction}): {k.other_key}" for k in i.links) or "none"
+        links = (
+            "; ".join(f"{k.type} ({k.direction}): {k.other_key}" for k in detail.links) or "none"
+        )
         comments = (
             "\n".join(f"- {c.id} {person(c.author)}: {c.body}" for c in detail.comments) or "none"
         )
@@ -130,7 +137,7 @@ def read_tools(gw: JiraGateway) -> list[object]:
                 f"Last comments:\n{comments}",
             ]
         )
-        return truncate(wrap_jira_data(text))
+        return wrap_jira_data(text, limit=MAX_RESULT_CHARS)
 
     return [search_issues, get_issue]
 

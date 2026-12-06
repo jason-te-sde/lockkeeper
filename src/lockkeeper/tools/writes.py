@@ -8,6 +8,10 @@ How each tool survives a lost answer:
 * `update_fields`, `transition_issue` and `assign_issue` set a desired state, so repeating them
   is harmless; reconcile compares the state, and falls back to the issue version.
 * `link_issues` reconciles on the link list of the `from` issue.
+
+Accepted residual risks, also recorded in docs/design/jira-rest-notes.md: an issue can become
+restricted in the moment between the guard read and the write, and a created issue can become
+restricted inside the reconcile window.
 """
 
 from __future__ import annotations
@@ -34,15 +38,24 @@ from sluice.tools import (
 )
 
 from lockkeeper.jira.adf import to_adf
-from lockkeeper.jira.client import ISSUE_KEY, JiraAmbiguous, JiraError, JiraUnavailable
+from lockkeeper.jira.client import (
+    ISSUE_KEY,
+    InvalidIssueKey,
+    JiraAmbiguous,
+    JiraError,
+    JiraUnavailable,
+)
 from lockkeeper.jira.gateway import JiraGateway, RestrictedError
-from lockkeeper.jira.guard import is_writable_project
+from lockkeeper.jira.guard import is_writable_project, same_status
 from lockkeeper.jira.model import JSON, Issue
+from lockkeeper.tools.reads import wrap_jira_data
 
 EXECUTE_BUDGET_S = 20.0
-WRITE_WORST_S = (
-    9.0  # connect 2 + write 2 + read 4 + pool 1: the write client's per-attempt worst case
-)
+# What is bounded is the time until the write request is sent: the guard below stops a write
+# that would start after PRE_WRITE_LIMIT_S, and the request then waits at most pool 1 s +
+# connect 2 s + write 2 s. The wait for the answer is not bounded (httpx `read=4.0` limits one
+# socket read, not the response), so a slow answer is `OutcomeUnknown` and is reconciled.
+PRE_WRITE_LIMIT_S = EXECUTE_BUDGET_S - 9.0
 MISMATCH = "args do not match the approved target"
 RESERVED_PREFIX = "lk-"
 
@@ -101,6 +114,9 @@ class UpdateFieldsArgs(_Args):
             or self.duedate
         ):
             raise ValueError("set at least one of priority, labels, components or duedate")
+        both = sorted(set(self.labels_add) & set(self.labels_remove))
+        if both:
+            raise ValueError(f"labels {both} are in both labels_add and labels_remove")
         return self
 
 
@@ -170,7 +186,7 @@ class _Budget:
         self._start = _now()
 
     def before_write(self) -> None:
-        if _now() - self._start > EXECUTE_BUDGET_S - WRITE_WORST_S:
+        if _now() - self._start > PRE_WRITE_LIMIT_S:
             raise ActionRefused("the pre-write checks took too long; nothing was sent")
 
 
@@ -183,21 +199,29 @@ def _safe(fn: ExecuteFn) -> ExecuteFn:
             return fn(gw, action, key)
         except (ActionRefused, TargetChanged, OutcomeUnknown):
             raise
-        except RestrictedError as exc:
+        except (RestrictedError, InvalidIssueKey) as exc:  # raised before any request is sent
             raise ActionRefused(str(exc)) from exc
         except (JiraAmbiguous, JiraUnavailable) as exc:
             raise OutcomeUnknown(str(exc)) from exc
         except JiraError as exc:
-            raise ActionRefused(f"Jira refused the write: {exc}") from exc
+            raise ActionRefused(f"Jira refused the write: {wrap_jira_data(str(exc))}") from exc
 
     return run
 
 
-def _guard(gw: JiraGateway, key: str, action: Action) -> Issue:
-    issue = gw.guard_write(key)
+def _same_version(issue: Issue, action: Action) -> None:
     if issue.updated != action.target_version:
         raise TargetChanged(issue.updated)
+
+
+def _guard(gw: JiraGateway, key: str, action: Action) -> Issue:
+    issue = gw.guard_write(key)
+    _same_version(issue, action)
     return issue
+
+
+def _jira_read_failure(exc: JiraError) -> PrepareError:
+    return PrepareError(f"Jira refused the read: {wrap_jira_data(str(exc))}")
 
 
 def _check_key(gw: JiraGateway, key: str) -> None:
@@ -219,6 +243,8 @@ def _issue_version(gw: JiraGateway, target_ref: str) -> str | None:
         return gw.version(target_ref.removeprefix("issue:"))
     except RestrictedError as exc:
         raise PrepareError(str(exc)) from exc
+    except JiraError as exc:
+        raise _jira_read_failure(exc) from exc
 
 
 def _no_version(_gw: JiraGateway, _target_ref: str) -> str | None:
@@ -264,12 +290,14 @@ def _create_execute(gw: JiraGateway, action: Action, key: str) -> str:
         fields["priority"] = {"name": priority}
     if components := _strs(a, "components"):
         fields["components"] = [{"name": c} for c in components]
-    return gw.create_issue(fields)
+    return gw.create_issue(fields, idem_label=idem_label(key))
 
 
 def _create_reconcile(gw: JiraGateway, action: Action, key: str, since_ms: int) -> ReconcileResult:
-    project = _bound(action, "project", "project")
-    found = [i for i in gw.find_by_label(idem_label(key)) if i.project == project]
+    # The label is unique per action, so there is no project filter. An issue that turned
+    # restricted inside the window is dropped by the search; that risk is accepted.
+    _bound(action, "project", "project")
+    found = gw.find_by_label(idem_label(key))
     if found:
         return Committed(found[0].key)
     if since_ms >= 2 * gw.cfg.index_lag_ms:
@@ -296,21 +324,23 @@ def _update_check(gw: JiraGateway, args: dict[str, JSON]) -> None:
 def _update_execute(gw: JiraGateway, action: Action, key: str) -> str:
     issue_key = _bound(action, "issue", "key")
     budget = _Budget()
-    issue = _guard(gw, issue_key, action)
+    _guard(gw, issue_key, action)
     a = action.args
     fields: dict[str, JSON] = {}
     if (priority := _opt_str(a, "priority")) is not None:
         fields["priority"] = {"name": priority}
     add, remove = _strs(a, "labels_add"), _strs(a, "labels_remove")
+    update: dict[str, JSON] | None = None
     if add or remove:
-        kept = [x for x in issue.labels if x not in remove]
-        fields["labels"] = [*kept, *(x for x in dict.fromkeys(add) if x not in kept)]
+        ops: list[JSON] = [{"add": x} for x in dict.fromkeys(add)]
+        ops += [{"remove": x} for x in dict.fromkeys(remove)]
+        update = {"labels": ops}
     if isinstance(a.get("components"), list):
         fields["components"] = [{"name": c} for c in _strs(a, "components")]
     if (duedate := _opt_str(a, "duedate")) is not None:
         fields["duedate"] = duedate
     budget.before_write()
-    gw.edit_issue(issue_key, fields)
+    gw.edit_issue(issue_key, fields, update)
     return f"{issue_key} updated"
 
 
@@ -336,6 +366,10 @@ def _update_reconcile(gw: JiraGateway, action: Action, key: str, since_ms: int) 
 # -- add_comment ------------------------------------------------------------------------------
 
 
+def _ends_with_marker(body: str, marker: str) -> bool:
+    return body.rstrip().split("\n\n")[-1] == marker
+
+
 def _comment_check(gw: JiraGateway, args: dict[str, JSON]) -> None:
     _check_key(gw, _str(args, "key"))
 
@@ -344,7 +378,12 @@ def _comment_check(gw: JiraGateway, args: dict[str, JSON]) -> None:
 def _comment_execute(gw: JiraGateway, action: Action, key: str) -> str:
     issue_key = _bound(action, "issue", "key")
     budget = _Budget()
-    _guard(gw, issue_key, action)
+    issue = gw.guard_write(issue_key)
+    marker = comment_marker(key)
+    for existing in gw.write_comments(issue_key):
+        if _ends_with_marker(existing.body, marker):
+            return existing.id  # an earlier attempt already posted it
+    _same_version(issue, action)
     body = _str(action.args, "body").rstrip()
     budget.before_write()
     return gw.add_comment(issue_key, f"{body}\n\n{comment_marker(key)}")
@@ -354,7 +393,7 @@ def _comment_reconcile(gw: JiraGateway, action: Action, key: str, since_ms: int)
     issue_key = _bound(action, "issue", "key")
     marker = comment_marker(key)
     for comment in gw.comments(issue_key):
-        if comment.body.rstrip().split("\n\n")[-1] == marker:
+        if _ends_with_marker(comment.body, marker):
             return Committed(comment.id)
     return Absent()
 
@@ -373,7 +412,7 @@ def _transition_execute(gw: JiraGateway, action: Action, key: str) -> str:
     issue = _guard(gw, issue_key, action)
     want = _str(action.args, "to_status")
     match = next(
-        (t for t in gw.write_transitions(issue_key) if t.to_status.casefold() == want.casefold()),
+        (t for t in gw.write_transitions(issue_key) if same_status(t.to_status, want)),
         None,
     )
     if match is None:
@@ -389,9 +428,7 @@ def _transition_reconcile(
     issue_key = _bound(action, "issue", "key")
     issue = gw.get(issue_key)
     want = _str(action.args, "to_status")
-    return _decide(
-        issue, action, issue.status.casefold() == want.casefold(), f"{issue_key} -> {issue.status}"
-    )
+    return _decide(issue, action, same_status(issue.status, want), f"{issue_key} -> {issue.status}")
 
 
 # -- assign_issue -----------------------------------------------------------------------------
@@ -446,12 +483,18 @@ def _link_check(gw: JiraGateway, args: dict[str, JSON]) -> None:
         gw.get(other)
     except RestrictedError as exc:
         raise PrepareError(str(exc)) from exc
+    except JiraError as exc:
+        raise _jira_read_failure(exc) from exc
 
 
 @_safe
 def _link_execute(gw: JiraGateway, action: Action, key: str) -> str:
     source = _bound(action, "issue", "from_key")
     other = _str(action.args, "to_key")
+    if not ISSUE_KEY.fullmatch(other):
+        raise ActionRefused(f"invalid to_key {other!r}: expected a key such as WEB-12")
+    if other == source:
+        raise ActionRefused(f"cannot link {source} to itself")
     budget = _Budget()
     _guard(gw, source, action)
     gw.guard_write(other)

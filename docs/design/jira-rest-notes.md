@@ -78,6 +78,13 @@ Common rules:
   Checked 2026-12-05.
 - Request: `{"fields": {...}}`: only the fields being changed. No query parameters are sent
   (so `notifyUsers` stays at its default `true`).
+- Request body may also carry `update` (`IssueUpdateDetails.update`, checked against the OpenAPI
+  spec on 2026-12-05): a map from field name to a list of operations. For `labels` the
+  operations are `{"add": "<label>"}` and `{"remove": "<label>"}`. The client sends
+  `{"fields": {...}, "update": {"labels": [{"add": "a"}, {"remove": "b"}]}}` when asked. lockkeeper
+  uses these operations for label changes, so a label that a teammate adds between the guard
+  read and the write is never overwritten. The mock supports only `labels` add and remove, and
+  answers 400 for anything else.
 - Response `204` with no body (the spec also lists `200`; both are accepted as success).
 - Errors: `400`, `401`, `403`, `404`, `409`, `422`.
 
@@ -161,12 +168,25 @@ each phase of an attempt, not the whole attempt. Retry sleeps are bounded too:
 A write is a single attempt with no retry and no sleep. The write path uses its own client,
 built by `make_write_client`: `read_retries=0` and
 `httpx.Timeout(connect=2.0, read=4.0, write=2.0, pool=1.0)`. It serves the pre-write version or
-guard read and the write itself. That budget is sized to fit lockkeeper's kernel setting
-`execute_timeout_ms=20_000`: the worst case is 9 s per attempt (2 + 2 + 4 + 1), so a read plus a
-write is 18 s, under 20 s. A write that needs a second pre-write read (`transition_issue` lists
-transitions, `link_issues` guards the second issue) can exceed that on paper, so the adapters
-refuse to send the write once more than 11 s (20 s minus one 9 s attempt) have already passed;
-nothing is sent in that case.
+guard read and the write itself.
+
+What is bounded, and all that is claimed: the time until the write request is sent. The adapters
+refuse to send a write once more than 11 s (`execute_timeout_ms=20_000` minus 9 s) have passed
+since `execute` began, and a request that is sent waits at most pool 1 s + connect 2 s + write
+2 s before it goes out. The wait for the answer is not bounded: httpx `read=4.0` limits each
+socket read, not the whole response, so a slow answer is not cut off at a known time. The
+kernel's ABSENT window relies on the first bound; a slow or lost answer is `OutcomeUnknown` and
+is settled by reconcile.
+
+## Residual risks
+
+- Check-then-write: a write can land on an issue that became restricted (a `confidential` label
+  added by a teammate) in the moment between the guard read and the write request. Jira offers no
+  conditional write for this, so the window stays. Label changes use add/remove operations, so
+  they do not overwrite a label added in that window.
+- Create reconcile: an issue created by lockkeeper that becomes restricted inside the reconcile
+  window is dropped by the scoped search, so reconcile may report `Absent` or `StillUnknown` for
+  it. Accepted.
 
 ## Status mapping used by the client
 

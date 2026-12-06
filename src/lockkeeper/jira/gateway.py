@@ -7,9 +7,14 @@ from dataclasses import dataclass
 import httpx
 
 from lockkeeper.config import LockkeeperConfig
-from lockkeeper.jira.client import ISSUE_KEY, JiraClient
+from lockkeeper.jira.client import (
+    ISSUE_KEY,
+    InvalidIssueKey,
+    JiraClient,
+    JiraError,
+)
 from lockkeeper.jira.guard import is_readable, is_writable_project, quote_jql, scope_jql
-from lockkeeper.jira.model import JSON, Comment, Issue, Transition
+from lockkeeper.jira.model import JSON, Comment, Issue, Link, Transition
 
 FIELDS = (
     "project",
@@ -27,6 +32,7 @@ FIELDS = (
     "issuelinks",
 )
 COMMENTS_SHOWN = 10
+RESERVED_PREFIX = "lk-"
 
 
 class RestrictedError(Exception):
@@ -40,13 +46,16 @@ class IssueDetail:
     issue: Issue
     comments: list[Comment]
     transitions: list[Transition]
+    links: list[Link]  # only links to issues confirmed readable
 
 
 def make_write_client(base_url: str, email: str, token: str) -> JiraClient:
     """Build the client the write path uses: short timeouts and no read retries.
 
-    Per attempt the worst case is 9 s (connect 2 + write 2 + read 4 + pool 1), so one read plus
-    one write is 18 s, under the kernel's `execute_timeout_ms=20_000`.
+    The connect (2 s), write (2 s) and pool (1 s) phases bound how long a request can wait
+    before it is sent. The read timeout (4 s) limits each socket read, not the whole response,
+    so the time to an answer is not bounded; the write path relies on `OutcomeUnknown` and
+    reconciliation instead (see docs/design/jira-rest-notes.md, Timeouts).
     """
     http = httpx.Client(
         base_url=base_url,
@@ -59,15 +68,14 @@ def make_write_client(base_url: str, email: str, token: str) -> JiraClient:
 
 def _project_of(key: str) -> str:
     if not ISSUE_KEY.fullmatch(key):
-        raise ValueError(f"invalid issue key {key!r}: must match {ISSUE_KEY.pattern}")
+        raise InvalidIssueKey(f"invalid issue key {key!r}: must match {ISSUE_KEY.pattern}")
     return key.rsplit("-", 1)[0]
 
 
 class JiraGateway:
     """Scoped reads and guarded writes over a Jira client.
 
-    Reads go through `client`. `write_client` serves the pre-write guard reads and every write;
-    it defaults to `client`.
+    Reads go through `client`. `write_client` serves the pre-write guard reads and every write.
     """
 
     def __init__(
@@ -75,11 +83,11 @@ class JiraGateway:
         client: JiraClient,
         cfg: LockkeeperConfig,
         *,
-        write_client: JiraClient | None = None,
+        write_client: JiraClient,
     ) -> None:
         """Wrap the clients and the team configuration."""
         self._client = client
-        self._write_client = write_client if write_client is not None else client
+        self._write_client = write_client
         self._cfg = cfg
 
     @property
@@ -109,6 +117,9 @@ class JiraGateway:
         Raises:
             RestrictedError: The issue is restricted or outside the allowlist.
         """
+        project = _project_of(key)
+        if not is_readable(project, (), self._cfg):
+            raise RestrictedError(f"{key} is restricted and cannot be read.")
         return self._require_readable(self._client.get_issue(key, fields=FIELDS))
 
     def version(self, key: str) -> str:
@@ -119,7 +130,26 @@ class JiraGateway:
         """Fetch a readable issue with its last comments and available transitions."""
         issue = self.get(key)
         comments = self._client.comments(key)[-COMMENTS_SHOWN:]
-        return IssueDetail(issue, comments, self._client.transitions(key))
+        transitions = self._client.transitions(key)
+        return IssueDetail(issue, comments, transitions, self._readable_links(issue))
+
+    def _readable_links(self, issue: Issue) -> list[Link]:
+        """Keep a link only when its other end is confirmed readable.
+
+        A restricted project is known from the key alone. A confidential label in an allowed
+        project is only visible on the issue, so each distinct linked issue is fetched; a link
+        whose issue cannot be fetched is dropped as well.
+        """
+        verdict: dict[str, bool] = {}
+        for link in issue.links:
+            other = link.other_key
+            if other not in verdict:
+                try:
+                    self.get(other)
+                    verdict[other] = True
+                except (RestrictedError, JiraError, InvalidIssueKey):
+                    verdict[other] = False
+        return [link for link in issue.links if verdict[link.other_key]]
 
     def comments(self, key: str) -> list[Comment]:
         """List every comment of a readable issue."""
@@ -141,6 +171,11 @@ class JiraGateway:
         self._require_writable_key(key)
         return self._require_readable(self._write_client.get_issue(key, fields=FIELDS))
 
+    def write_comments(self, key: str) -> list[Comment]:
+        """List comments through the write client (the issue was just guarded)."""
+        self._require_writable_key(key)
+        return self._write_client.comments(key)
+
     def write_transitions(self, key: str) -> list[Transition]:
         """List transitions through the write client (the issue was just guarded)."""
         self._require_writable_key(key)
@@ -152,24 +187,42 @@ class JiraGateway:
         if not is_writable_project(_project_of(key), self._cfg):
             raise RestrictedError(f"{key} is restricted and cannot be written.")
 
-    def _require_clean_labels(self, labels: object) -> None:
-        if isinstance(labels, list) and set(labels) & self._cfg.restricted_labels:
-            raise RestrictedError("a restricted label cannot be written.")
+    def _require_clean_labels(self, labels: object, allowed: str | None = None) -> None:
+        """Refuse restricted labels and every reserved `lk-` label except `allowed`."""
+        if not isinstance(labels, list):
+            return
+        for label in labels:
+            if label == allowed:
+                continue
+            if label in self._cfg.restricted_labels or (
+                isinstance(label, str) and label.startswith(RESERVED_PREFIX)
+            ):
+                raise RestrictedError(f"label {label!r} is reserved or restricted.")
 
-    def create_issue(self, fields: dict[str, JSON]) -> str:
-        """Create an issue in a writable project and return its key."""
+    def create_issue(self, fields: dict[str, JSON], *, idem_label: str | None = None) -> str:
+        """Create an issue in a writable project and return its key.
+
+        `idem_label` is the one reserved label the create may carry: its own marker.
+        """
         project = fields.get("project")
         key = project.get("key") if isinstance(project, dict) else None
         if not isinstance(key, str) or not is_writable_project(key, self._cfg):
             raise RestrictedError(f"project {key!r} is restricted and cannot be written.")
-        self._require_clean_labels(fields.get("labels"))
+        self._require_clean_labels(fields.get("labels"), idem_label)
         return self._write_client.create_issue(fields)
 
-    def edit_issue(self, key: str, fields: dict[str, JSON]) -> None:
-        """Set fields on an issue in a writable project."""
+    def edit_issue(
+        self, key: str, fields: dict[str, JSON], update: dict[str, JSON] | None = None
+    ) -> None:
+        """Set fields and apply label add/remove operations on an issue in a writable project."""
         self._require_writable_key(key)
         self._require_clean_labels(fields.get("labels"))
-        self._write_client.edit_issue(key, fields)
+        if update is not None:
+            ops = update.get("labels")
+            for op in ops if isinstance(ops, list) else []:
+                if isinstance(op, dict):
+                    self._require_clean_labels(list(op.values()))
+        self._write_client.edit_issue(key, fields, update)
 
     def add_comment(self, key: str, text: str) -> str:
         """Comment on an issue in a writable project and return the comment id."""

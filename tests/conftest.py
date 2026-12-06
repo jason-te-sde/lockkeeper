@@ -63,4 +63,4 @@ def cfg() -> LockkeeperConfig:
 
 @pytest.fixture
 def gw(client: JiraClient, cfg: LockkeeperConfig) -> JiraGateway:
-    return JiraGateway(client, cfg)
+    return JiraGateway(client, cfg, write_client=client)

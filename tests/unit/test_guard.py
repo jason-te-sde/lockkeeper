@@ -82,3 +82,10 @@ def test_is_writable_project() -> None:
 
 def test_quote_jql() -> None:
     assert quote_jql('a"b\\c') == '"a\\"b\\\\c"'
+
+
+def test_same_status_ignores_case() -> None:
+    from lockkeeper.jira.guard import same_status
+
+    assert same_status("Done", "DONE")
+    assert not same_status("Done", "Closed")

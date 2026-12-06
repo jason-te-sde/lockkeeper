@@ -549,3 +549,14 @@ def test_write_redirect_is_ambiguous_and_not_followed() -> None:
     c = make(handler)
     assert isinstance(err(lambda: c.edit_issue("HR-1", {})), JiraAmbiguous)
     assert other == []
+
+
+def test_edit_sends_update_operations_next_to_fields() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert json.loads(req.content) == {
+            "fields": {},
+            "update": {"labels": [{"add": "a"}, {"remove": "b"}]},
+        }
+        return httpx.Response(204)
+
+    make(handler).edit_issue("HR-1", {}, {"labels": [{"add": "a"}, {"remove": "b"}]})

@@ -56,9 +56,13 @@ class JiraAmbiguousRateLimited(JiraRateLimited, JiraAmbiguous):
     """A write answered 429: Jira may or may not have applied it."""
 
 
+class InvalidIssueKey(ValueError):  # noqa: N818 - subclass of ValueError, name is the contract
+    """A key failed validation. Raised before any request is built, so nothing was sent."""
+
+
 def _check_key(key: str) -> str:
     if not ISSUE_KEY.fullmatch(key):
-        raise ValueError(f"invalid issue key {key!r}: must match {ISSUE_KEY.pattern}")
+        raise InvalidIssueKey(f"invalid issue key {key!r}: must match {ISSUE_KEY.pattern}")
     return key
 
 
@@ -350,11 +354,14 @@ class JiraClient:
             raise JiraAmbiguous("Jira accepted the create but returned no issue key")
         return key
 
-    def edit_issue(self, key: str, fields: dict[str, JSON]) -> None:
-        """Set the given fields on an issue."""
-        self._write(
-            "PUT", f"/rest/api/3/issue/{quote(_check_key(key), safe='')}", {"fields": fields}
-        )
+    def edit_issue(
+        self, key: str, fields: dict[str, JSON], update: dict[str, JSON] | None = None
+    ) -> None:
+        """Set fields on an issue, and apply `update` operations such as label add/remove."""
+        body: dict[str, JSON] = {"fields": fields}
+        if update is not None:
+            body["update"] = update
+        self._write("PUT", f"/rest/api/3/issue/{quote(_check_key(key), safe='')}", body)
 
     def add_comment(self, key: str, text: str) -> str:
         """Add a comment and return its id."""
@@ -389,6 +396,7 @@ class JiraClient:
 
 __all__ = [
     "ISSUE_KEY",
+    "InvalidIssueKey",
     "JiraAmbiguous",
     "JiraAmbiguousRateLimited",
     "JiraBadRequest",

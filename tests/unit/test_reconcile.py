@@ -202,7 +202,7 @@ def _world(cfg: LockkeeperConfig) -> tuple[StepClock, MockJira, JiraGateway, Too
     mock.load(load_fixture(BASE_FIXTURE))
     http = httpx.Client(base_url=mock.site_url, transport=mock.transport(), follow_redirects=False)
     jira = JiraClient(mock.site_url, "svc@example.com", "t", http=http, sleep=lambda _s: None)
-    gw = JiraGateway(jira, cfg)
+    gw = JiraGateway(jira, cfg, write_client=jira)
     return clock, mock, gw, build_registry(gw)
 
 
@@ -286,3 +286,12 @@ def test_end_to_end_a_restricted_read_is_an_error_result_not_an_exception(
     assert returned.ok is False
     assert "HR-1 is restricted and cannot be read." in returned.content
     assert "HR-SENTINEL-7f3a" not in returned.content
+
+
+def test_create_reconcile_has_no_project_filter(
+    reg: ToolRegistry, mock: MockJira, clock: Clock
+) -> None:
+    action = _create(reg)
+    clock.advance(10_000)
+    mock.issues["API-1"].labels.append(LABEL)
+    assert reg.reconcile(action, IDEM, 10_000) == Committed("API-1")

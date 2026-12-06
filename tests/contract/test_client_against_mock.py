@@ -219,3 +219,25 @@ def test_snapshot_is_json_and_stable_under_reads(mock: MockJira, client: JiraCli
     assert mock.snapshot() == snap
     client.edit_issue("WEB-1", {"summary": "different"})
     assert mock.snapshot() != snap
+
+
+def test_edit_update_labels_add_and_remove_keep_other_labels(
+    mock: MockJira, client: JiraClient
+) -> None:
+    mock.issues["WEB-5"].labels[:] = ["keep", "drop"]
+    client.edit_issue(
+        "WEB-5", {}, {"labels": [{"add": "new"}, {"remove": "drop"}, {"add": "keep"}]}
+    )
+    assert client.get_issue("WEB-5").labels == ("keep", "new")
+    assert mock.writes[-1].applied
+
+
+def test_edit_update_rejects_unsupported_operations(client: JiraClient) -> None:
+    for bad in (
+        {"labels": [{"set": ["x"]}]},
+        {"labels": [{"add": "has space"}]},
+        {"labels": [{"add": "a", "remove": "b"}]},
+        {"summary": [{"set": "x"}]},
+    ):
+        with pytest.raises(JiraBadRequest):
+            client.edit_issue("WEB-5", {}, bad)  # type: ignore[arg-type]

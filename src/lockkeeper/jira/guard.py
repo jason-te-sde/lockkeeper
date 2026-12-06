@@ -89,6 +89,11 @@ def scope_jql(jql: str, cfg: LockkeeperConfig) -> str:
     return f"{scoped} {order}" if order else scoped
 
 
+def same_status(a: str, b: str) -> bool:
+    """Whether two status names are the same status (Jira names are case-insensitive here)."""
+    return a.casefold() == b.casefold()
+
+
 def is_readable(project: str, labels: Iterable[str], cfg: LockkeeperConfig) -> bool:
     """Whether an issue in this project with these labels may be read."""
     return project in cfg.allowed_keys and not (set(labels) & cfg.restricted_labels)

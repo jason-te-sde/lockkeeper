@@ -116,6 +116,7 @@ class TimelineEntry:
 
     at: int
     label: str
+    text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -498,10 +499,24 @@ class Lockkeeper:
             can_approve=approvable,
             can_edit=approvable,
             can_reject=rejectable,
-            timeline=_timeline(events, feedback, state),
+            timeline=self._with_notices(_timeline(events, feedback, state), task_id, restricted),
             feedback=feedback,
             created_at=meta.created_at,
         )
+
+    def _with_notices(
+        self, entries: list[TimelineEntry], task_id: str, restricted: set[str]
+    ) -> list[TimelineEntry]:
+        """Merge the task's recorded notices into the timeline, oldest first, redacted.
+
+        The `finish` notice is the answer, which the view already carries.
+        """
+        notices = [
+            TimelineEntry(n.at, n.kind, self._redact(n.text, restricted))
+            for n in self._meta.notifications(task_id)
+            if n.kind != "finish"
+        ]
+        return sorted([*entries, *notices], key=lambda e: e.at)
 
     def _outcome(self, state: TaskState, restricted: set[str]) -> tuple[OutcomeKind, str | None]:
         text = self._redact(state.summary, restricted) if state.status is TaskStatus.DONE else None

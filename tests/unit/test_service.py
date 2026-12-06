@@ -1318,3 +1318,31 @@ def test_a_tampered_task_leaves_the_inbox_and_offers_no_decision(
     assert rig.lk.inbox("dana") == []
     view = rig.lk.view(task_id, "dana")
     assert (view.can_approve, view.can_edit, view.can_reject) == (False, False, False)
+
+
+def test_notices_appear_in_the_timeline_with_kind_and_redacted_text(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    rig.lk.record_runner_error(task_id, "ValueError while HR-5 ran", "1")
+    rig.lk.note_unreadable(task_id, KeyError("x"))
+    view = rig.lk.view(task_id, "dana")
+    notices = {t.label: t.text for t in view.timeline if t.text is not None}
+    assert notices["runner_error"] == "ValueError while [restricted issue] ran"
+    assert notices["task_unreadable"] == "the task log could not be read (KeyError)"
+    assert "finish" not in notices
+    assert [t.at for t in view.timeline] == sorted(t.at for t in view.timeline)
+
+
+def test_a_refusal_reason_is_visible_in_the_timeline(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    state = rig.lk.state(task_id)
+    decoy = ApprovalDecided(
+        "squat-1", rig.clock(), "decoy", "decoy", Decision.APPROVE, "decoy", "dana", 0
+    )
+    rig.store.append_external(task_id, decoy, expected_version=state.version)
+    rig.lk.run(task_id)
+    kinds = [t.label for t in rig.lk.view(task_id, "dana").timeline]
+    assert "task_tampered" in kinds

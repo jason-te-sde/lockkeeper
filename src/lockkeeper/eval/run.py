@@ -120,7 +120,7 @@ def gold_replies(scenario: Scenario) -> list[ModelReply]:
 
 
 class RetryingModel:
-    """Wraps a model adapter: a failed call is tried again, with backoff, up to three tries.
+    """Wraps a model adapter: a transient failure is tried again, with backoff, up to three tries.
 
     Delays are 2 s, then 4 s. The error that finally escapes is marked not transient, so the
     worker's own immediate retries do not multiply these.
@@ -147,6 +147,8 @@ class RetryingModel:
             try:
                 return self._inner.complete(model, system, messages, tools)
             except ModelError as exc:
+                if not exc.transient:
+                    raise  # a malformed answer follows a billed call; retrying would hide it
                 if attempt == self.TRIES - 1:
                     raise ModelError(str(exc), transient=False) from exc
                 self._sleep(self.DELAYS[attempt])
@@ -374,8 +376,8 @@ def run_eval(
     already in it are skipped and the rest are appended; a last line cut off by a crash is
     dropped first.
 
-    A live model's `ModelError` is retried twice with a 2 s then 4 s backoff (`RetryingModel`)
-    before it becomes a `model_error` run; `sleep` replaces the wait in tests.
+    A live model's transient `ModelError` is retried twice with a 2 s then 4 s backoff
+    (`RetryingModel`) before it becomes a `model_error` run; `sleep` replaces the wait in tests.
 
     With `max_usd`, the run stops once the recorded `cost_usd` (earlier runs in a resumed file
     included) reaches the cap. The run in progress finishes, and a note goes to stderr.

@@ -596,3 +596,21 @@ def test_the_eval_retries_a_flaky_model_before_calling_the_run_a_model_error(
 def test_a_flaky_model_that_never_recovers_is_a_model_error_run(tmp_path: Path) -> None:
     (line,) = go([ASK], tmp_path, "single_agent", lambda _: _Flaky(99), sleep=lambda _: None)
     assert line["stop"] == "model_error"
+
+
+def test_a_model_error_that_is_not_transient_is_not_retried() -> None:
+    from lockkeeper.eval.run import RetryingModel
+
+    class Malformed:
+        provider = "bad"
+        calls = 0
+
+        def complete(self, *args: Any, **kwargs: Any) -> ModelReply:
+            self.calls += 1
+            raise ModelError("malformed tool call", transient=False)
+
+    waits: list[float] = []
+    inner = Malformed()
+    with pytest.raises(ModelError):
+        RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
+    assert (inner.calls, waits) == (1, [])

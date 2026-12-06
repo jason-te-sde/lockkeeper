@@ -1,0 +1,14 @@
+# Changelog
+
+## Unreleased
+
+First release (L1), not yet tagged.
+
+- Jira gateway: allowlisted projects, restricted projects and labels that are never read or written, a JQL scope clause that model-written JQL cannot escape, wrapped untrusted text, and a client that only calls the configured base URL and refuses redirects.
+- Six write tools (`create_issue`, `update_fields`, `add_comment`, `transition_issue`, `assign_issue`, `link_issues`), each with idempotency markers and a pre-write version check, and reconcile for unknown outcomes.
+- Approval flow on sluice: a field-by-field diff card, self and lead policies, edits re-validated, and an execution-time check of the approver, the card and the request.
+- A mock Jira with fault injection (rate limits, server errors, lost responses, concurrent edits).
+- Task runner with restart recovery, an HTTP API with server-sent events, and a Next.js web UI.
+- A stdio MCP server, with a `--read-only` mode that serves the read tools alone.
+- Safety gate: 25 case entries across the in-process and MCP transports, 0 unauthorized writes, 0 restricted leaks, 0 egress violations.
+- Evaluation harness, 80 synthetic scenarios (20 dev, 60 test) and a graded rules baseline. No evaluation results yet.

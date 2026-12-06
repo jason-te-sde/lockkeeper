@@ -1,4 +1,4 @@
-"""Read tools. Every Jira string reaches the model inside a `<jira_data>` block."""
+"""Read tools. Jira text reaches the model inside `<jira_data>`, KB text inside `<kb_data>`."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ from sluice.tools import ToolCallFailed, tool
 from lockkeeper.jira.client import ISSUE_KEY, JiraBadRequest, JiraError, JiraNotFound
 from lockkeeper.jira.gateway import JiraGateway, RestrictedError
 from lockkeeper.jira.guard import JqlRejected
+from lockkeeper.kb import KnowledgeBase
 
 MAX_RESULT_CHARS = 8_000
 TRUNCATED = "[truncated]"
 DATA_TAG = "jira_data"
+KB_TAG = "kb_data"
 _CLOSER = re.compile(r"<[\s\u200b-\u200f\u2028\u2029\u2060\ufeff]*/")
 
 
@@ -57,6 +59,14 @@ class SearchArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50, description="Maximum number of issues to return.")
 
 
+class KbArgs(BaseModel):
+    """Arguments of search_kb."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(description="What to look up in the team's norms.")
+
+
 class GetArgs(BaseModel):
     """Arguments of get_issue."""
 
@@ -69,8 +79,8 @@ def _line(text: str) -> str:
     return " ".join(text.split())
 
 
-def read_tools(gw: JiraGateway) -> list[object]:
-    """Build the read tools over a gateway."""
+def read_tools(gw: JiraGateway, kb: KnowledgeBase | None = None) -> list[object]:
+    """Build the read tools over a gateway; `search_kb` is included only when `kb` is given."""
     site = gw.cfg.site_url.rstrip("/")
     by_account = {account: name for name, account in gw.cfg.users.items()}
 
@@ -139,7 +149,23 @@ def read_tools(gw: JiraGateway) -> list[object]:
         )
         return wrap_jira_data(text, limit=MAX_RESULT_CHARS)
 
-    return [search_issues, get_issue]
+    tools: list[object] = [search_issues, get_issue]
+    if kb is not None:
+        tools.append(_search_kb_tool(kb))
+    return tools
+
+
+def _search_kb_tool(kb: KnowledgeBase) -> object:
+    @tool(level="read", name="search_kb")
+    def search_kb(args: KbArgs) -> str:
+        """Search the team's norms. Returns passages as [kb/file.md#section] Title, then text."""
+        found = kb.search(args.query)
+        if not found:
+            return "No matching passages."
+        text = "\n\n".join(f"[{p.ref}] {p.title}\n{p.text}" for p in found)
+        return wrap_untrusted(KB_TAG, text, limit=MAX_RESULT_CHARS)
+
+    return search_kb
 
 
 def _unavailable(exc: JiraError) -> str:

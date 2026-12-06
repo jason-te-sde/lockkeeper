@@ -49,11 +49,11 @@ stateDiagram-v2
     answered --> feedback_collected: feedback stored
     committed --> feedback_collected: feedback stored
     notified --> feedback_collected: feedback stored
-    needs_attention --> feedback_collected: feedback stored
+    needs_attention --> feedback_collected: feedback stored (only when the status is FAILED)
     cancelled --> feedback_collected: feedback stored
 ```
 
-`cancelled` applies as soon as the status is `CANCELLED` (rule 2), from any non-final name, including while a reconcile is still pending. Feedback is accepted after any finished task, so `feedback_collected` has an arrow from every finished name.
+`cancelled` applies as soon as the status is `CANCELLED` (rule 2), from any non-final name, including while a reconcile is still pending. Feedback is accepted only for a finished task (status `DONE`, `FAILED` or `CANCELLED`), so `feedback_collected` has an arrow from every finished name. `needs_attention` is finished only when the status is `FAILED`; a task whose status is `NEEDS_ATTENTION` is not finished and takes no feedback.
 
 ## Names and their rules
 

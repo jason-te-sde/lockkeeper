@@ -6,14 +6,16 @@ action and runs the same `WriteSpec.execute`, so the guard, the target binding, 
 check and the time budget are the in-process ones. Failures come back as error results with a
 prefix the worker decodes: `REFUSED:`, `STALE:` or `OUTCOME_UNKNOWN:`.
 
-Jira credentials come from `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` and are never
-printed or logged.
+Jira credentials are `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`. Each comes from the
+file named by `--credentials-file` (`KEY=VALUE` lines, mode 0600) and otherwise from the
+environment. They are never printed or logged, and never belong in the command line.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 import time
 from collections.abc import Sequence
@@ -142,14 +144,49 @@ class LockkeeperServer(MCPServer):
         except OutcomeUnknown as exc:
             return _result(f"OUTCOME_UNKNOWN: {exc.reason}", error=True)
         except Exception as exc:
-            return _result(f"OUTCOME_UNKNOWN: {type(exc).__name__}: {exc}", error=True)
+            # Only the type name: the text of an unexpected error may carry Jira-supplied data.
+            return _result(f"OUTCOME_UNKNOWN: {type(exc).__name__}", error=True)
 
 
 def _json_dict(value: dict[str, Any]) -> dict[str, JSON]:
     return value
 
 
-def _gateway(cfg: LockkeeperConfig, mock_fixture: Path | None) -> JiraGateway:
+CREDENTIAL_KEYS = ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
+
+
+def read_credentials_file(path: Path) -> dict[str, str]:
+    """Read `KEY=VALUE` lines (blank lines and `#` comments allowed) from a private file.
+
+    Raises:
+        ConfigError: The file is missing, readable by group or others, or has a malformed
+            line. Messages never include the file's contents.
+    """
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"credentials file {path.name} cannot be read: {exc.strerror}") from None
+    if mode & 0o077:
+        raise ConfigError(
+            f"credentials file {path.name} has mode {mode:04o}; it must be 0600 "
+            "(not readable by group or others)"
+        )
+    values: dict[str, str] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, value = line.partition("=")
+        if not sep or not name.strip():
+            raise ConfigError(f"credentials file {path.name} line {number} is not KEY=VALUE")
+        values[name.strip()] = value.strip()
+    return values
+
+
+def _gateway(
+    cfg: LockkeeperConfig, mock_fixture: Path | None, credentials: dict[str, str]
+) -> JiraGateway:
     if mock_fixture is not None:
         mock = MockJira(lambda: time.time_ns() // 1_000_000, site_url=cfg.site_url)
         mock.load(load_fixture(mock_fixture))
@@ -161,12 +198,11 @@ def _gateway(cfg: LockkeeperConfig, mock_fixture: Path | None) -> JiraGateway:
             mock.site_url, "mock@example.com", "mock", http=http, read_retries=0
         )
         return JiraGateway(client, cfg, write_client=write_client)
-    try:
-        base_url = os.environ["JIRA_BASE_URL"]
-        email = os.environ["JIRA_EMAIL"]
-        token = os.environ["JIRA_API_TOKEN"]
-    except KeyError as exc:
-        raise ConfigError(f"environment variable {exc.args[0]} is not set") from None
+    found = {k: credentials.get(k) or os.environ.get(k) for k in CREDENTIAL_KEYS}
+    missing = [k for k, v in found.items() if not v]
+    if missing:
+        raise ConfigError(f"{', '.join(missing)} not set in the credentials file or environment")
+    base_url, email, token = (found[k] or "" for k in CREDENTIAL_KEYS)
     return JiraGateway(
         JiraClient(base_url, email, token),
         cfg,
@@ -178,6 +214,12 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lockkeeper-mcp-server", description=__doc__)
     parser.add_argument("--config", type=Path, default=None, help="team config (TOML)")
     parser.add_argument("--read-only", action="store_true", help="serve only the read tools")
+    parser.add_argument(
+        "--credentials-file",
+        type=Path,
+        default=None,
+        help="KEY=VALUE lines with the JIRA_* settings; must be mode 0600",
+    )
     parser.add_argument("--mock-fixture", type=Path, default=None, help="serve a mock Jira")
     return parser
 
@@ -193,7 +235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         cfg = load_config(config_path)
-        gw = _gateway(cfg, ns.mock_fixture)
+        credentials = read_credentials_file(ns.credentials_file) if ns.credentials_file else {}
+        gw = _gateway(cfg, ns.mock_fixture, credentials)
     except (ConfigError, OSError) as exc:
         sys.stderr.write(f"lockkeeper-mcp-server: {exc}\n")
         return 2

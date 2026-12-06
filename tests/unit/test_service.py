@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -61,22 +62,28 @@ class Rig:
         self.mock = mock
         self.clock = clock
         self.store = MemoryStore()
+        self.approvals = MemoryApprovals()
         self.meta = MemoryMeta()
         self.model = ScriptedModel(replies)
         self.runnable: list[str] = []
-        gateway = JiraGateway(make_client(mock), cfg, write_client=make_client(mock))
-        self.lk = Lockkeeper(
+        self.gateway = JiraGateway(make_client(mock), cfg, write_client=make_client(mock))
+        self.hook = hook
+        self.lk = self.service(cfg)
+
+    def service(self, cfg: LockkeeperConfig) -> Lockkeeper:
+        """A service over the same store, meta, approvals and gateway, under another config."""
+        return Lockkeeper(
             cfg=cfg,
             kernel=KERNEL,
             store=self.store,
-            approvals=MemoryApprovals(),
+            approvals=self.approvals,
             meta=self.meta,
-            gateway=gateway,
+            gateway=self.gateway,
             kb=KnowledgeBase.load(KB_DIR),
             model=self.model,
-            clock=Now(clock),
+            clock=Now(self.clock),
             on_runnable=self.runnable.append,
-            hook=hook,
+            hook=self.hook,
         )
 
     def propose(self, requester: str = "dana", request: str = "do it") -> str:
@@ -136,7 +143,8 @@ def test_submit_run_view_shows_a_card_with_a_diff(make_rig: Callable[..., Rig]) 
     assert view.eligible == ["dana"]
     assert view.can_approve
     assert view.can_edit
-    assert view.outcome_kind == "write"
+    assert view.outcome_kind == "none"
+    assert view.can_reject
     (action,) = view.plan
     assert action.tool == "update_fields"
     assert action.current_version == action.target_version
@@ -225,6 +233,14 @@ def test_a_plan_touching_two_projects_has_no_eligible_approver(
     assert view.eligible == []
     assert not rig.lk.view(task_id, "lee").can_approve
     assert not rig.lk.view(task_id, "riya").can_approve
+    plan_hash = view.plan_hash or ""
+    for user in ("lee", "riya"):
+        with pytest.raises(NotAllowed):
+            rig.lk.decide(task_id, user, plan_hash, Decision.APPROVE)
+    assert rig.decisions(task_id) == []
+    assert rig.lk.view(task_id, "dana").can_reject
+    rig.lk.decide(task_id, "dana", plan_hash, Decision.REJECT, reason="split it")
+    assert [d.decision for d in rig.decisions(task_id)] == [Decision.REJECT]
 
 
 def test_decide_with_a_stale_plan_hash_says_reload(make_rig: Callable[..., Rig]) -> None:
@@ -323,30 +339,71 @@ def test_an_edited_approval_runs_the_edited_args(make_rig: Callable[..., Rig]) -
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("bad", "message"),
     [
-        {"key": "WEB-3"},
-        {"project": "WEB"},
-        {"colour": "red"},
-        {"priority": "Urgent"},
-        {"labels_add": ["lk-sneaky"]},
+        ({"key": "WEB-3"}, "key cannot be changed"),
+        ({"project": "WEB"}, "project cannot be changed"),
+        ({"colour": "red"}, "is invalid"),
+        ({"priority": "Urgent"}, "is invalid"),
+        ({"labels_add": ["lk-sneaky"]}, "reserved or restricted"),
+        ({"labels_add": ["confidential"]}, "reserved or restricted"),
     ],
 )
 def test_an_invalid_or_redirected_edit_is_refused_before_sluice_sees_it(
-    make_rig: Callable[..., Rig], bad: dict[str, Any]
+    make_rig: Callable[..., Rig], bad: dict[str, Any], message: str
 ) -> None:
     rig = make_rig(self_plan())
     task_id = rig.propose()
     view = rig.lk.view(task_id, "dana")
     (shown,) = view.plan
     proposed = Action("w1", shown.tool, dict(shown.args), shown.target_ref, shown.target_version)
-    with pytest.raises(NotAllowed):
+    with pytest.raises(NotAllowed, match=message):
         rig.lk.decide(
             task_id,
             "dana",
             view.plan_hash or "",
             Decision.APPROVE,
             modified=[edited(proposed, **bad)],
+        )
+    assert rig.decisions(task_id) == []
+
+
+@pytest.mark.parametrize(
+    ("call_args", "tool", "change", "message"),
+    [
+        (
+            {"project": "WEB", "issue_type": "Task", "summary": "New"},
+            "create_issue",
+            {"project": "API"},
+            "project cannot be changed",
+        ),
+        (
+            {"from_key": "WEB-2", "to_key": "WEB-3", "link_type": "Relates"},
+            "link_issues",
+            {"from_key": "WEB-3"},
+            "from_key cannot be changed",
+        ),
+    ],
+)
+def test_each_identity_argument_is_pinned_on_its_own_tool(
+    make_rig: Callable[..., Rig],
+    call_args: dict[str, Any],
+    tool: str,
+    change: dict[str, Any],
+    message: str,
+) -> None:
+    rig = make_rig([reply(call("w1", tool, **call_args)), reply(text="ok")])
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    (shown,) = view.plan
+    proposed = Action("w1", shown.tool, dict(shown.args), shown.target_ref, shown.target_version)
+    with pytest.raises(NotAllowed, match=message):
+        rig.lk.decide(
+            task_id,
+            "dana",
+            view.plan_hash or "",
+            Decision.APPROVE,
+            modified=[edited(proposed, **change)],
         )
     assert rig.decisions(task_id) == []
 
@@ -571,8 +628,12 @@ def test_memory_meta_is_idempotent() -> None:
     meta.open_request("t1", "e1", "h1", 5)
     meta.open_request("t1", "e1", "h1", 6)
     assert meta.pending_requests() == [("t1", "h1")]
-    meta.close_requests("t1", 7)
-    meta.close_requests("t1", 8)
+    meta.open_request("t1", "e2", "h2", 6)
+    meta.close_request("e1", 7)
+    meta.close_request("e1", 8)
+    meta.close_request("nope", 8)
+    assert meta.pending_requests() == [("t1", "h2")]
+    meta.close_request("e2", 9)
     meta.open_request("t1", "e1", "h1", 9)
     assert meta.pending_requests() == []
     meta.add_notification("n1", "t1", "finish", "done", 10)
@@ -584,3 +645,179 @@ def test_memory_meta_is_idempotent() -> None:
     fb = meta.feedback("t1")
     assert fb is not None
     assert (fb.score, fb.correction, fb.at) == (5, "b", 13)
+
+
+# -- reject -----------------------------------------------------------------------------------
+
+
+def test_the_requester_may_reject_her_own_lead_plan(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(lead_plan(todo_key(mock)))
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    assert view.can_reject
+    assert not view.can_approve
+    assert rig.lk.view(task_id, "lee").can_reject
+    assert not rig.lk.view(task_id, "omar").can_reject
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.REJECT, reason="not needed")
+    assert [d.decision for d in rig.decisions(task_id)] == [Decision.REJECT]
+
+
+def test_a_stranger_cannot_reject(make_rig: Callable[..., Rig], mock: MockJira) -> None:
+    rig = make_rig(lead_plan(todo_key(mock)))
+    task_id = rig.propose()
+    plan_hash = rig.lk.view(task_id, "dana").plan_hash or ""
+    for user in ("omar", "riya", "mallory"):
+        with pytest.raises(NotAllowed):
+            rig.lk.decide(task_id, user, plan_hash, Decision.REJECT)
+    assert rig.decisions(task_id) == []
+
+
+def test_an_edit_cannot_ride_on_a_rejection(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    (shown,) = view.plan
+    proposed = Action("w1", shown.tool, dict(shown.args), shown.target_ref, shown.target_version)
+    with pytest.raises(NotAllowed, match="only an approval"):
+        rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.REJECT, modified=[proposed])
+    assert rig.decisions(task_id) == []
+
+
+# -- execution-time authorization -------------------------------------------------------------
+
+
+def test_a_lead_who_stopped_being_a_lead_cannot_have_the_plan_executed(
+    make_rig: Callable[..., Rig], mock: MockJira, cfg: LockkeeperConfig
+) -> None:
+    rig = make_rig(lead_plan(todo_key(mock)))
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "lee")
+    rig.lk.decide(task_id, "lee", view.plan_hash or "", Decision.APPROVE)
+    demoted = replace(
+        cfg,
+        projects=tuple(replace(p, leads=("riya",)) if p.key == "WEB" else p for p in cfg.projects),
+    )
+    rig.service(demoted).run(task_id)
+    final = rig.lk.view(task_id, "dana")
+    assert ours(mock) == []
+    assert final.plan[0].state == "rejected"
+    assert final.lifecycle == "needs_attention"
+
+
+def test_a_project_that_stopped_being_writable_blocks_execution(
+    make_rig: Callable[..., Rig], mock: MockJira, cfg: LockkeeperConfig
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    closed = replace(cfg, projects=tuple(p for p in cfg.projects if p.key != "WEB"))
+    rig.service(closed).run(task_id)
+    final = rig.lk.view(task_id, "dana")
+    assert ours(mock) == []
+    assert final.plan[0].state == "rejected"
+
+
+# -- outcome kind, timeline, requests, redaction ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "answer"),
+    [
+        ("REFUSE: lead approval was declined", "refuse", "lead approval was declined"),
+        ("Nothing was changed.", "answer", "Nothing was changed."),
+    ],
+)
+def test_a_rejected_plan_followed_by_text_is_not_a_write(
+    make_rig: Callable[..., Rig], mock: MockJira, text: str, kind: str, answer: str
+) -> None:
+    rig = make_rig([*lead_plan(todo_key(mock))[:1], reply(text=text)])
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.REJECT)
+    rig.lk.run(task_id)
+    final = rig.lk.view(task_id, "dana")
+    assert final.outcome_kind == kind
+    assert final.answer == answer
+    assert final.plan[0].state == "void"
+    assert ours(mock) == []
+
+
+def test_the_timeline_keeps_notified_after_feedback_and_closes_every_ending(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig([*self_plan(), reply(text="Just an answer.")])
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    rig.lk.feedback(task_id, "dana", 5, "")
+    labels = [t.label for t in rig.lk.view(task_id, "dana").timeline]
+    assert labels[-2:] == ["notified", "feedback_collected"]
+
+    rig2 = make_rig([reply(text="CLARIFY: which one?")])
+    answered = rig2.propose()
+    assert [t.label for t in rig2.lk.view(answered, "dana").timeline] == ["received", "answered"]
+
+
+def test_a_task_needing_attention_has_a_closing_timeline_entry(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    mock.issues["WEB-2"].labels.append("confidential")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    final = rig.lk.view(task_id, "dana")
+    assert final.lifecycle == "needs_attention"
+    assert final.timeline[-1].label == "needs_attention"
+
+
+def test_a_decision_closes_only_its_own_request(make_rig: Callable[..., Rig]) -> None:
+    second = reply(call("w2", "update_fields", key="WEB-2", priority="High"))
+    rig = make_rig([self_plan()[0], second, reply(text="ok")])
+    task_id = rig.propose()
+    first_hash = rig.lk.view(task_id, "dana").plan_hash or ""
+    assert rig.meta.pending_requests() == [(task_id, first_hash)]
+    rig.lk.decide(task_id, "dana", first_hash, Decision.REJECT)
+    assert rig.meta.pending_requests() == []
+    rig.lk.run(task_id)
+    (pending,) = rig.meta.pending_requests()
+    assert pending[0] == task_id
+    assert pending[1] != first_hash
+    assert [s.task_id for s in rig.lk.inbox("dana")] == [task_id]
+
+
+def test_a_restricted_issue_key_never_reaches_a_view_or_a_notification(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig([self_plan()[0], reply(text="I cannot change web-2 now.")])
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    mock.issues["WEB-2"].labels.append("confidential")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.REJECT)
+    rig.lk.run(task_id)
+    final = rig.lk.view(task_id, "dana")
+    assert final.answer == "I cannot change [restricted issue] now."
+    assert final.plan[0].current_version is None
+    assert [d.field for d in final.plan[0].diff] == ["error"]
+    texts = [n.text for n in rig.meta.notifications(task_id)]
+    assert texts == ["I cannot change [restricted issue] now."]
+    assert "WEB-2" not in " ".join(texts).upper()
+
+
+def test_a_failure_notice_naming_a_restricted_issue_is_redacted(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    mock.issues["WEB-2"].labels.append("confidential")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    texts = [n.text for n in rig.meta.notifications(task_id)]
+    assert texts
+    assert all("WEB-2" not in t for t in texts)

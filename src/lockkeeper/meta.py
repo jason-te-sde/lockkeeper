@@ -58,8 +58,8 @@ class MetaStore(Protocol):
         """Record a pending approval request. Idempotent by effect id."""
         ...
 
-    def close_requests(self, task_id: str, at: int) -> None:
-        """Close every open request of the task. Idempotent."""
+    def close_request(self, effect_id: str, at: int) -> None:
+        """Close one request, named by its effect id. Idempotent; unknown ids are ignored."""
         ...
 
     def pending_requests(self) -> list[tuple[str, str]]:
@@ -123,12 +123,12 @@ class MemoryMeta:
         with self._lock:
             self._requests.setdefault(effect_id, _Request(task_id, plan_hash, at))
 
-    def close_requests(self, task_id: str, at: int) -> None:
-        """Close every open request of the task. Idempotent."""
+    def close_request(self, effect_id: str, at: int) -> None:
+        """Close one request, named by its effect id. Idempotent; unknown ids are ignored."""
         with self._lock:
-            for request in self._requests.values():
-                if request.task_id == task_id and request.closed_at is None:
-                    request.closed_at = at
+            request = self._requests.get(effect_id)
+            if request is not None and request.closed_at is None:
+                request.closed_at = at
 
     def pending_requests(self) -> list[tuple[str, str]]:
         """Return (task_id, plan_hash) for every open request, oldest first."""

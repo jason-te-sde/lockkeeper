@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -52,7 +52,7 @@ from lockkeeper.kb import KnowledgeBase
 from lockkeeper.lifecycle import lifecycle
 from lockkeeper.meta import Feedback, MetaStore, TaskMeta
 from lockkeeper.policy import (
-    authorizer,
+    action_writable,
     eligible_approvers,
     may_approve,
     projects_of,
@@ -61,6 +61,7 @@ from lockkeeper.policy import (
 from lockkeeper.tools.registry import build_registry
 from lockkeeper.tools.writes import WRITE_SPECS
 
+type Probe = Issue | Literal["restricted", "unreadable"]
 type OutcomeKind = Literal["write", "answer", "clarify", "refuse", "unsupported", "none"]
 
 LEASE_TTL_MS = 30_000
@@ -150,6 +151,7 @@ class TaskView:
     eligible: list[str]
     can_approve: bool
     can_edit: bool
+    can_reject: bool
     timeline: list[TimelineEntry]
     feedback: Feedback | None = None
     created_at: int = field(default=0, compare=False)
@@ -158,9 +160,10 @@ class TaskView:
 class _Sinks:
     """Writes what the worker delivers into the metadata store."""
 
-    def __init__(self, meta: MetaStore, clock: Clock) -> None:
+    def __init__(self, meta: MetaStore, clock: Clock, redact: Callable[[str, str], str]) -> None:
         self._meta = meta
         self._clock = clock
+        self._redact = redact
 
     def request(self, task_id: str, effect: RequestApproval) -> None:
         self._meta.open_request(task_id, effect.effect_id, effect.plan_hash, self._clock.now_ms())
@@ -168,9 +171,11 @@ class _Sinks:
     def notify(self, task_id: str, effect: Notify | Finish) -> None:
         now = self._clock.now_ms()
         if isinstance(effect, Finish):
-            self._meta.add_notification(effect.effect_id, task_id, "finish", effect.summary, now)
+            text = self._redact(task_id, effect.summary)
+            self._meta.add_notification(effect.effect_id, task_id, "finish", text, now)
         else:
-            self._meta.add_notification(effect.effect_id, task_id, effect.kind, effect.text, now)
+            text = self._redact(task_id, effect.text)
+            self._meta.add_notification(effect.effect_id, task_id, effect.kind, text, now)
 
 
 class Lockkeeper:
@@ -267,7 +272,7 @@ class Lockkeeper:
             NotFound: No such task.
         """
         meta = self._meta_of(task_id)
-        sinks = _Sinks(self._meta, self._clock)
+        sinks = _Sinks(self._meta, self._clock, self._redact_for)
         with self._registry() as registry:
             worker = Worker(
                 worker_id="lockkeeper",
@@ -276,17 +281,34 @@ class Lockkeeper:
                 model=self._model,
                 tools=registry,
                 approvals=self._approvals,
-                authorize=authorizer(meta.requester, self._cfg),
+                authorize=self._authorizer(task_id, meta.requester),
                 approval_sink=sinks,
                 notify_sink=sinks,
                 clock=self._clock,
                 lease_ttl_ms=LEASE_TTL_MS,
                 hook=self._hook,
             )
-            state = worker.run(task_id)
-        if state.status is not TaskStatus.AWAITING_APPROVAL:
-            self._meta.close_requests(task_id, self._now())
-        return state
+            return worker.run(task_id)
+
+    def _authorizer(self, task_id: str, requester: str) -> Callable[[str, Action], bool]:
+        """Build the worker's execution-time check.
+
+        It folds the task fresh from the store and asks the policy again whether the approver
+        may approve the plan being executed (the approved, possibly edited, plan), under the
+        configuration in force now, and whether every project the action touches is writable.
+        """
+
+        def authorize(approver: str, action: Action) -> bool:
+            try:
+                _, _, state = self._load(task_id)
+            except NotFound:
+                return False
+            plan = list(state.plan)
+            return may_approve(approver, requester, plan, self._cfg) and action_writable(
+                action, self._cfg
+            )
+
+        return authorize
 
     def _registry(self) -> AbstractContextManager[ToolRegistry]:
         if self._tools is not None:
@@ -305,12 +327,14 @@ class Lockkeeper:
         feedback = self._meta.feedback(task_id)
         name = lifecycle(state, events, feedback is not None)
         plan = list(state.plan)
-        planned = any(isinstance(e, ActionsPrepared) for e in events)
+        cache: dict[str, Probe] = {}
+        restricted = self._restricted_keys(plan, cache)
         stale_keys = {e.key for e in events if isinstance(e, ActionStale)}
-        views = [self._action_view(i, a, state, stale_keys) for i, a in enumerate(plan)]
+        views = [self._action_view(i, a, state, stale_keys, cache) for i, a in enumerate(plan)]
         waiting = state.status is TaskStatus.AWAITING_APPROVAL
         approvable = waiting and may_approve(viewer, meta.requester, plan, self._cfg)
-        kind, answer = self._outcome(state, planned)
+        rejectable = waiting and self._may_reject(viewer, meta.requester, plan)
+        kind, answer = self._outcome(state, restricted)
         return TaskView(
             task_id=task_id,
             requester=meta.requester,
@@ -326,47 +350,90 @@ class Lockkeeper:
             eligible=eligible_approvers(meta.requester, plan, self._cfg) if plan else [],
             can_approve=approvable,
             can_edit=approvable,
-            timeline=_timeline(events, feedback, name == "notified"),
+            can_reject=rejectable,
+            timeline=_timeline(events, feedback, state),
             feedback=feedback,
             created_at=meta.created_at,
         )
 
-    def _outcome(self, state: TaskState, planned: bool) -> tuple[OutcomeKind, str | None]:
-        text: str | None = None
-        if state.status is TaskStatus.DONE:
-            text = self._redact(state.summary)
-        if planned:
+    def _outcome(self, state: TaskState, restricted: set[str]) -> tuple[OutcomeKind, str | None]:
+        text = self._redact(state.summary, restricted) if state.status is TaskStatus.DONE else None
+        if text is not None:
+            for prefix, kind in PREFIXES.items():
+                if text.startswith(prefix):
+                    return kind, text[len(prefix) :].strip()
+        if any(st is ActionState.COMMITTED for st in state.action_states):
             return "write", text
-        if text is None:
-            return "none", None
-        for prefix, kind in PREFIXES.items():
-            if text.startswith(prefix):
-                return kind, text[len(prefix) :].strip()
-        return "answer", text
+        if text is not None:
+            return "answer", text
+        return "none", None
 
-    def _redact(self, text: str) -> str:
-        restricted = sorted(self._cfg.restricted_projects)
-        if not restricted:
+    def _redact(self, text: str, restricted_keys: Collection[str] = ()) -> str:
+        """Replace keys of restricted projects and of known restricted issues, any case."""
+        names = [re.escape(p) + r"-\d+" for p in sorted(self._cfg.restricted_projects)]
+        names += [re.escape(k) for k in sorted(restricted_keys)]
+        if not names:
             return text
-        pattern = r"\b(?:" + "|".join(re.escape(p) for p in restricted) + r")-\d+\b"
-        return re.sub(pattern, REDACTED, text)
+        return re.sub(r"\b(?:" + "|".join(names) + r")\b", REDACTED, text, flags=re.IGNORECASE)
 
-    def _current(self, action: Action, state: ActionState) -> tuple[Issue | None, bool]:
+    def _redact_for(self, task_id: str, text: str) -> str:
+        try:
+            _, _, state = self._load(task_id)
+            keys = self._restricted_keys(list(state.plan), {})
+        except NotFound:
+            keys = set()
+        return self._redact(text, keys)
+
+    def _probe(self, key: str, cache: dict[str, Probe]) -> Probe:
+        if key not in cache:
+            try:
+                cache[key] = self._gateway.get(key)
+            except RestrictedError:
+                cache[key] = "restricted"
+            except (JiraError, InvalidIssueKey):
+                cache[key] = "unreadable"
+        return cache[key]
+
+    def _restricted_keys(self, plan: list[Action], cache: dict[str, Probe]) -> set[str]:
+        """Keys of issues the plan names that the gateway refuses to read as restricted."""
+        keys: set[str] = set()
+        for action in plan:
+            ref = action.target_ref or ""
+            if ref.startswith("issue:"):
+                keys.add(ref.removeprefix("issue:"))
+            other = action.args.get("to_key")
+            if action.tool == "link_issues" and isinstance(other, str):
+                keys.add(other)
+        return {k for k in keys if self._probe(k, cache) == "restricted"}
+
+    def _may_reject(self, user: str, requester: str, plan: list[Action]) -> bool:
+        if user not in self._cfg.users:
+            return False
+        return user == requester or user in eligible_approvers(requester, plan, self._cfg)
+
+    def _current(
+        self, action: Action, state: ActionState, cache: dict[str, Probe]
+    ) -> tuple[Issue | None, bool]:
         """Read the target's current issue; the flag says it could not be read."""
         ref = action.target_ref or ""
         if not ref.startswith("issue:") or state not in (ActionState.PENDING, ActionState.VOID):
             return None, False
-        try:
-            return self._gateway.get(ref.removeprefix("issue:")), False
-        except (RestrictedError, JiraError, InvalidIssueKey):
-            return None, True
+        found = self._probe(ref.removeprefix("issue:"), cache)
+        if isinstance(found, Issue):
+            return found, False
+        return None, True
 
     def _action_view(
-        self, index: int, action: Action, state: TaskState, stale_keys: set[str]
+        self,
+        index: int,
+        action: Action,
+        state: TaskState,
+        stale_keys: set[str],
+        cache: dict[str, Probe],
     ) -> ActionView:
         st = state.action_states[index] if index < len(state.action_states) else ActionState.PENDING
         key = state.action_keys[index] if index < len(state.action_keys) else None
-        current, unreadable = self._current(action, st)
+        current, unreadable = self._current(action, st, cache)
         if unreadable:
             return ActionView(
                 index,
@@ -419,8 +486,12 @@ class Lockkeeper:
         if state.status is not TaskStatus.AWAITING_APPROVAL or plan_hash != state.plan_hash:
             raise NotAllowed("plan changed; reload the card")
         proposed = list(state.plan)
-        if not may_approve(approver, meta.requester, proposed, self._cfg):
-            raise NotAllowed(f"{approver!r} may not decide on this plan")
+        if decision is Decision.APPROVE:
+            allowed = may_approve(approver, meta.requester, proposed, self._cfg)
+        else:
+            allowed = self._may_reject(approver, meta.requester, proposed)
+        if not allowed:
+            raise NotAllowed(f"{approver!r} may not {decision.value} this plan")
         edited: list[Action] | None = None
         if modified is not None:
             if decision is not Decision.APPROVE:
@@ -446,9 +517,14 @@ class Lockkeeper:
             )
         except ApprovalMismatch:
             raise NotAllowed("plan changed; reload the card") from None
-        self._meta.close_requests(task_id, self._now())
+        self._close_requests(state)
         self._runnable(task_id)
         return self.view(task_id, approver)
+
+    def _close_requests(self, state: TaskState) -> None:
+        for effect_id, effect in state.outstanding.items():
+            if isinstance(effect, RequestApproval):
+                self._meta.close_request(effect_id, self._now())
 
     def _checked_edit(self, proposed: list[Action], modified: Sequence[Action]) -> list[Action]:
         if len(modified) != len(proposed):
@@ -509,7 +585,7 @@ class Lockkeeper:
                 continue
             except DuplicateEvent:
                 raise NotAllowed("the task has already been cancelled") from None
-            self._meta.close_requests(task_id, self._now())
+            self._close_requests(state)
             self._runnable(task_id)
             return
         raise NotAllowed("the task kept changing; try again")
@@ -608,7 +684,7 @@ def _steps(events: Sequence[Event]) -> list[Step]:
 
 
 def _timeline(
-    events: Sequence[Event], feedback: Feedback | None, notified: bool
+    events: Sequence[Event], feedback: Feedback | None, state: TaskState
 ) -> list[TimelineEntry]:
     labels: list[TimelineEntry] = []
 
@@ -644,8 +720,16 @@ def _timeline(
                 last_ack = event.at
             case _:
                 continue
-    if notified:
-        add(last_ack, "notified")
+    at = events[-1].at if events else 0
+    planned = any(isinstance(e, ActionsPrepared) for e in events)
+    delivered = not any(isinstance(e, Finish) for e in state.outstanding.values())
+    if state.status is TaskStatus.DONE:
+        if not planned:
+            add(at, "answered")
+        elif delivered:
+            add(last_ack, "notified")
+    elif state.status in (TaskStatus.NEEDS_ATTENTION, TaskStatus.FAILED):
+        add(at, "needs_attention")
     if feedback is not None:
         add(feedback.at, "feedback_collected")
     return labels

@@ -6,7 +6,7 @@ from sluice.core.model import JSON, Action
 
 from lockkeeper.config import LockkeeperConfig, Policy, ProjectConfig
 from lockkeeper.policy import (
-    authorizer,
+    action_writable,
     eligible_approvers,
     may_approve,
     projects_of,
@@ -123,12 +123,10 @@ def test_a_stranger_may_not_approve(cfg: LockkeeperConfig) -> None:
     assert not may_approve("mallory", "mallory", [update("WEB-1")], cfg)
 
 
-def test_authorizer_refuses_an_unknown_approver_and_an_unwritable_project(
+def test_action_writable_needs_every_touched_project_to_be_writable(
     cfg: LockkeeperConfig,
 ) -> None:
-    check = authorizer("dana", cfg)
-    assert check("dana", update("WEB-1"))
-    assert not check("mallory", update("WEB-1"))
-    assert not check("dana", update("HR-1"))
-    assert not check("dana", create("OPS"))
-    assert not check("dana", link("WEB-1", "HR-2"))
+    assert action_writable(update("WEB-1"), cfg)
+    assert not action_writable(update("HR-1"), cfg)
+    assert not action_writable(create("OPS"), cfg)
+    assert not action_writable(link("WEB-1", "HR-2"), cfg)

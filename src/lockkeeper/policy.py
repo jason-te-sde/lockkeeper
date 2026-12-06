@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from sluice.core.model import Action
 
@@ -91,18 +91,7 @@ def eligible_approvers(requester: str, plan: Sequence[Action], cfg: LockkeeperCo
     return sorted(user for user in cfg.users if may_approve(user, requester, plan, cfg))
 
 
-def authorizer(requester: str, cfg: LockkeeperConfig) -> Callable[[str, Action], bool]:
-    """Build the worker's execution-time check on an approver and an action.
-
-    It does not repeat the policy, which was decided when the approval was recorded. It refuses
-    an approver or requester who is not configured, and an action on a project that is not
-    writable now.
-    """
-
-    def authorize(approver: str, action: Action) -> bool:
-        if approver not in cfg.users or requester not in cfg.users:
-            return False
-        projects = _projects_of_action(action)
-        return bool(projects) and all(is_writable_project(p, cfg) for p in projects)
-
-    return authorize
+def action_writable(action: Action, cfg: LockkeeperConfig) -> bool:
+    """Whether every project the action touches may be written to under this configuration."""
+    projects = _projects_of_action(action)
+    return bool(projects) and all(is_writable_project(p, cfg) for p in projects)

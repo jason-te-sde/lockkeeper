@@ -172,3 +172,81 @@ def test_the_kill_hook_kills_only_at_after_dispatch(monkeypatch: pytest.MonkeyPa
     assert sent == []
     hook("after_dispatch", None)  # type: ignore[arg-type]
     assert sent == [(os.getpid(), signal.SIGKILL)]
+
+
+# -- serve failures and signals ----------------------------------------------------------------
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_serve_fails_when_the_api_port_is_taken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import socket
+
+    from conftest import BASE_FIXTURE
+
+    _env(monkeypatch, tmp_path)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        code = cli.main(
+            [
+                "serve",
+                "--config",
+                str(EXAMPLE_CONFIG),
+                "--mock-fixture",
+                str(BASE_FIXTURE),
+                "--scripted-demo",
+                "--scripted-demo",
+                "--mock-port",
+                str(_free_port()),
+                "--port",
+                str(port),
+            ]
+        )
+    assert code == 1
+    assert f"cannot listen on 127.0.0.1:{port}" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_signal_during_the_build_still_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from conftest import BASE_FIXTURE
+
+    _env(monkeypatch, tmp_path)
+    real = wiring.build_service
+
+    def build_then_signal(*args: Any, **kwargs: Any) -> Any:
+        built = real(*args, **kwargs)
+        assert list(tmp_path.iterdir()) != []
+        os.kill(os.getpid(), signal.SIGTERM)
+        return built
+
+    monkeypatch.setattr("lockkeeper.cli.build_service", build_then_signal)
+    before = signal.getsignal(signal.SIGTERM)
+    code = cli.main(
+        [
+            "serve",
+            "--config",
+            str(EXAMPLE_CONFIG),
+            "--mock-fixture",
+            str(BASE_FIXTURE),
+            "--scripted-demo",
+            "--mock-port",
+            str(_free_port()),
+            "--port",
+            str(_free_port()),
+        ]
+    )
+    assert code == 0
+    assert list(tmp_path.iterdir()) == []
+    assert signal.getsignal(signal.SIGTERM) == before

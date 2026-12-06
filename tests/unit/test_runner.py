@@ -200,9 +200,76 @@ def test_a_run_error_is_recorded_without_its_message(make_rig: Callable[..., Rig
     rig = make_rig([], model=BoomModel())
     task_id = rig.lk.submit("dana", "make a task")
     rig.runner.drain()
-    (note,) = rig.meta.notifications(task_id)
-    assert note.kind == "runner_error"
-    assert note.text == "RuntimeError"
+    first = rig.meta.notifications(task_id)[0]
+    assert first.kind == "runner_error"
+    assert first.text == "RuntimeError"
+    assert all("secret detail" not in n.text for n in rig.meta.notifications(task_id))
+
+
+def flaky(rig: Rig, failures: int) -> list[int]:
+    """Make `run` raise `failures` times (all the time when negative); count the calls."""
+    calls: list[int] = []
+    real = rig.lk.run
+
+    def run(task: str) -> Any:
+        calls.append(1)
+        if failures < 0 or len(calls) <= failures:
+            raise RuntimeError("transient detail")
+        return real(task)
+
+    rig.lk.run = run  # type: ignore[assignment]
+    return calls
+
+
+def test_a_run_that_fails_twice_is_retried_with_backoff_and_finishes(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig([reply(text="Nothing to do.")])
+    calls = flaky(rig, 2)
+    started = rig.clock.now_ms()
+    task_id = rig.lk.submit("dana", "hello")
+    rig.runner.drain()
+    assert len(calls) == 3
+    assert rig.lk.state(task_id).status is TaskStatus.DONE
+    assert rig.clock.now_ms() - started == (2 + 4) * 1000
+    kinds = [(n.kind, n.text) for n in rig.meta.notifications(task_id) if n.kind == "runner_error"]
+    assert kinds == [("runner_error", "RuntimeError")] * 2
+
+
+def test_a_run_that_always_fails_gives_up_after_six_attempts(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig([])
+    calls = flaky(rig, -1)
+    started = rig.clock.now_ms()
+    task_id = rig.lk.submit("dana", "hello")
+    rig.runner.drain()
+    assert len(calls) == 6
+    assert rig.clock.now_ms() - started == (2 + 4 + 8 + 16 + 30) * 1000
+    notes = rig.meta.notifications(task_id)
+    assert len(notes) == 7
+    assert notes[-1].text == "gave up after 6 failures; last error RuntimeError"
+    assert all("transient detail" not in n.text for n in notes)
+    rig.runner.drain()
+    assert len(calls) == 6
+
+
+def test_repeating_a_failure_record_does_not_add_rows(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig([])
+    task_id = rig.lk.submit("dana", "hello")
+    for _ in range(5):
+        rig.lk.record_runner_error(task_id, "RuntimeError", "1")
+    assert len(rig.meta.notifications(task_id)) == 1
+
+
+def test_a_success_resets_the_failure_count(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig([reply(text="a"), reply(text="b")])
+    calls = flaky(rig, 5)
+    first = rig.lk.submit("dana", "one")
+    rig.runner.drain()
+    assert rig.lk.state(first).status is TaskStatus.DONE
+    assert len(calls) == 6
+    assert rig.runner._failures == {}
 
 
 def test_threads_run_tasks_and_survive_an_error(make_rig: Callable[..., Rig]) -> None:

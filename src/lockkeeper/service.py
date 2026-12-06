@@ -273,9 +273,13 @@ class Lockkeeper:
         """
         return self._load(task_id)[2]
 
-    def record_runner_error(self, task_id: str, error: str) -> None:
-        """Record that running the task raised; `error` is the exception's type name only."""
-        effect_id = f"{task_id}:runner_error:{uuid.uuid4().hex[:8]}"
+    def record_runner_error(self, task_id: str, error: str, ordinal: str) -> None:
+        """Record that running the task raised; `error` carries exception type names only.
+
+        The row is keyed by task and `ordinal` (the failure count, or `final`), so repeating an
+        attempt's record is idempotent and failures cannot flood the table.
+        """
+        effect_id = f"{task_id}:runner_error:{ordinal}"
         self._meta.add_notification(effect_id, task_id, "runner_error", error, self._now())
 
     def run(self, task_id: str) -> TaskState:

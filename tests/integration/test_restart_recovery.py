@@ -102,12 +102,13 @@ def test_a_server_killed_mid_write_recovers_with_exactly_one_write(
             os.killpg(first.pid, signal.SIGKILL)
             first.communicate()
             raise
-        finally:
-            # The MCP server runs in its own session: stop it so nothing outlives the test.
-            subprocess.run(
-                ["pkill", "-KILL", "-f", f"lockkeeper.mcp_server.*{marker}"], check=False
-            )
         assert first.returncode == -signal.SIGKILL, err
+        # The MCP server lives in its own session, so the kill did not reach it. It must notice
+        # that its parent is gone (stdin closed) and exit by itself.
+        deadline = time.monotonic() + 10
+        while lingering(marker) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert lingering(marker) == [], "an orphaned MCP server did not exit on its own"
         task_id = out.split("task_id=", 1)[1].split()[0]
         assert [w for w in mock.writes if w.actor == "lockkeeper"] == []
         with psycopg.connect(dsn) as conn:

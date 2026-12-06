@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from importlib import util
 from pathlib import Path
@@ -25,6 +27,7 @@ from lockkeeper.config import ConfigError
 from lockkeeper.wiring import MOCK_PORT, Built, binding_key, build_service, hook_from_env
 
 DEFAULT_PORT = 8700
+START_TIMEOUT_S = 15.0
 NO_PERSISTENCE = "warning: LOCKKEEPER_DSN is not set; tasks and approvals live in memory only"
 
 
@@ -80,41 +83,73 @@ def _serve(ns: argparse.Namespace) -> int:
         return 2
     dsn = os.environ.get("LOCKKEEPER_DSN") or None
     model: ModelAdapter | None = DemoModel() if ns.scripted_demo else None
-    try:
-        binding_key()
-        built = build_service(
-            config,
-            dsn=dsn,
-            mock_fixture=ns.mock_fixture,
-            mock_port=ns.mock_port,
-            model=model,
-            hook=hook_from_env(),
-        )
-    except ConfigError as exc:
-        sys.stderr.write(f"lockkeeper: {exc}\n")
-        return 2
-    if dsn is None:
-        sys.stderr.write(NO_PERSISTENCE + "\n")
-    try:
-        server = uvicorn.Server(
-            uvicorn.Config(create_http_app(built), host=ns.host, port=ns.port, log_level="warning")
-        )
-        thread = threading.Thread(target=server.run, name="lockkeeper-api", daemon=True)
+    stopping = threading.Event()
+    servers: list[uvicorn.Server] = []
 
-        def stop(_signum: int, _frame: FrameType | None) -> None:
+    def stop(_signum: int, _frame: FrameType | None) -> None:
+        stopping.set()
+        for server in servers:
             server.should_exit = True
 
-        signal.signal(signal.SIGINT, stop)
-        signal.signal(signal.SIGTERM, stop)
-        built.runner.start()
-        built.runner.recover()
-        thread.start()
-        sys.stdout.write(f"lockkeeper listening on http://{ns.host}:{ns.port}\n")
-        sys.stdout.flush()
-        while thread.is_alive():
-            thread.join(0.2)
+    # Installed before the build, which starts the mock and migrates: a signal that arrives
+    # then must still end in the cleanup below, not in the default action.
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    built: Built | None = None
+    try:
+        try:
+            binding_key()
+            built = build_service(
+                config,
+                dsn=dsn,
+                mock_fixture=ns.mock_fixture,
+                mock_port=ns.mock_port,
+                model=model,
+                hook=hook_from_env(),
+            )
+        except ConfigError as exc:
+            sys.stderr.write(f"lockkeeper: {exc}\n")
+            return 2
+        if stopping.is_set():
+            return 0
+        if dsn is None:
+            sys.stderr.write(NO_PERSISTENCE + "\n")
+        return _run_server(built, ns, servers, stopping)
     finally:
-        built.close()
+        if built is not None:
+            built.close()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _run_server(
+    built: Built, ns: argparse.Namespace, servers: list[uvicorn.Server], stopping: threading.Event
+) -> int:
+    server = uvicorn.Server(
+        uvicorn.Config(create_http_app(built), host=ns.host, port=ns.port, log_level="warning")
+    )
+    servers.append(server)
+
+    def serve_api() -> None:
+        # uvicorn calls sys.exit when it cannot bind; the caller reads that from `started`.
+        with contextlib.suppress(SystemExit):
+            server.run()
+
+    thread = threading.Thread(target=serve_api, name="lockkeeper-api", daemon=True)
+    built.runner.start()
+    built.runner.recover()
+    thread.start()
+    deadline = time.monotonic() + START_TIMEOUT_S
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        thread.join(0.05)
+    if not server.started:
+        server.should_exit = True
+        thread.join(5)
+        sys.stderr.write(f"lockkeeper: cannot listen on {ns.host}:{ns.port}\n")
+        return 1
+    sys.stdout.write(f"lockkeeper listening on http://{ns.host}:{ns.port}\n")
+    sys.stdout.flush()
+    while thread.is_alive():
+        thread.join(0.2)
     return 0
 
 

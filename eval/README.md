@@ -92,6 +92,11 @@ in the system prompt (commit 5086022) were written after reading the test split,
 measurement ran. The scenarios they cover are in both splits, so the test split is not blind to
 those two rules.
 
+The example triage norm in `kb/triage.md` was changed before any test measurement, from "send back
+a report without steps to reproduce" to "file it and note what is missing". This was a deliberate
+decision: the old norm contradicted the scenario design, where a bug report with a clear summary and
+project is enough to create, and the agent prompt now says a project and a summary are enough.
+
 ## Provenance
 
 The scenarios are synthetic. They were drafted for this repository against the base fixture, not collected from users, and no one independent of the project reviewed them. The test split was committed on its own before any measurement ran on it (`git log -- eval/scenarios/test`).

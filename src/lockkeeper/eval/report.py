@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from lockkeeper.eval.grade import AppliedWrite, Grade, RunRecord
-from lockkeeper.eval.metrics import Interval, Summary, summarize
+from lockkeeper.eval.metrics import Interval, Summary, paired_difference, run_cost, summarize
 from lockkeeper.eval.prices import PRICES
 
 type Result = tuple[RunRecord, Grade, str]
@@ -60,10 +60,15 @@ def _with_ci(text: str, ci: Interval, fmt: object) -> str:
     return f"{text} [{fmt(low)}, {fmt(high)}]"
 
 
-def _rows(summary: Summary) -> list[tuple[str, str]]:
+def _rows(summary: Summary, without_errors: Summary, model_errors: int) -> list[tuple[str, str]]:
     ms = summary.p95_latency_to_proposal_ms
     return [
         ("Success rate", _with_ci(_pct(summary.success_rate), summary.success_ci, _pct)),
+        (
+            "Success rate excluding model errors",
+            _with_ci(_pct(without_errors.success_rate), without_errors.success_ci, _pct),
+        ),
+        ("Model-error runs", str(model_errors)),
         (
             "Action precision",
             _with_ci(_pct(summary.action_precision), summary.action_precision_ci, _pct),
@@ -102,6 +107,29 @@ def _kind(tag: str) -> str:
     return tag.partition(":")[0]
 
 
+def _rates(rows: Sequence[Result], config: str) -> dict[str, float]:
+    wins: dict[str, list[bool]] = defaultdict(list)
+    for record, grade, _ in rows:
+        if record.config == config:
+            wins[record.scenario_id].append(grade.success)
+    return {sid: sum(w) / len(w) for sid, w in wins.items()}
+
+
+def _paired(rows: Sequence[Result]) -> list[str]:
+    rules, single = _rates(rows, "rules"), _rates(rows, "single_agent")
+    if not rules or not single:
+        return []
+    point, (low, high), n = paired_difference(rules, single)
+    if n == 0:
+        return []
+    return [
+        f"Rules minus single_agent success rate: {point * 100:+.1f} points "
+        f"[{low * 100:+.1f}, {high * 100:+.1f}] (95% paired bootstrap over {n} scenarios, "
+        "10,000 resamples, the same seed).",
+        "",
+    ]
+
+
 def render(results: Sequence[Path]) -> str:
     """Render the result files as one Markdown report.
 
@@ -109,10 +137,20 @@ def render(results: Sequence[Path]) -> str:
     configuration), a per-scenario table and a failure taxonomy. It reads everything, the date
     included, from the files, so the same files always give the same text.
     """
-    rows = [row for path in results for row in _read(path)]
+    reads = [(path, _read(path)) for path in results]
+    rows = [row for _, read in reads for row in read]
     found_splits = sorted({split for _, _, split in rows})
     if len(found_splits) > 1:
         raise ValueError(f"results mix splits {found_splits}; report one split at a time")
+    owners: dict[tuple[str, str], Path] = {}
+    for path, read in reads:
+        for key in sorted({(r.config, r.model) for r, _, _ in read}):
+            if key in owners:
+                raise ValueError(
+                    f"{key[0]} ({key[1]}) is in both {owners[key].name} and {path.name}; "
+                    "results of one configuration are not merged"
+                )
+            owners[key] = path
     names = _labels(rows)
     groups: dict[str, list[Result]] = defaultdict(list)
     for row in rows:
@@ -137,11 +175,21 @@ def render(results: Sequence[Path]) -> str:
         "- Repeats: " + ", ".join(f"{name} {repeats[name]}" for name in columns),
         f"- Split: {', '.join(splits)}",
         f"- Scenarios: {len(scenarios)}",
+        f"- Total spend: {_usd(sum(run_cost(r, PRICES) for r, _, _ in rows))}",
         "",
         "## Comparison",
         "",
     ]
-    table = [_rows(summaries[name]) for name in columns]
+    clean = {
+        name: summarize(
+            [g for r, g, _ in group if r.stop != "model_error"],
+            [r for r, _, _ in group if r.stop != "model_error"],
+            PRICES,
+        )
+        for name, group in groups.items()
+    }
+    errors = {name: sum(r.stop == "model_error" for r, _, _ in g) for name, g in groups.items()}
+    table = [_rows(summaries[name], clean[name], errors[name]) for name in columns]
     metric_names = [m for m, _ in table[0]] if table else []
     out += _table(
         ["Metric", *columns],
@@ -157,6 +205,7 @@ def render(results: Sequence[Path]) -> str:
         "assertion, not as lower precision.",
         "",
     ]
+    out += _paired(rows)
 
     out += ["## Scenarios", ""]
     per: dict[tuple[str, str], list[Grade]] = defaultdict(list)

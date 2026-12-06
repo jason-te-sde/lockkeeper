@@ -91,3 +91,56 @@ def test_render_refuses_to_blend_splits(tmp_path: Path) -> None:
 def test_render_explains_what_action_precision_counts(tmp_path: Path) -> None:
     f = write(tmp_path / "a.jsonl", line("rules", "s1", True, []))
     assert "whatever its arguments" in render([f])
+
+
+def test_success_is_also_reported_without_the_model_error_runs(tmp_path: Path) -> None:
+    f = write(
+        tmp_path / "a.jsonl",
+        line("rules", "s1", True, []),
+        line("rules", "s2", False, ["model_error"], stop="model_error", error="ModelError"),
+        line("rules", "s3", False, ["wrong_outcome"]),
+    )
+    text = render([f])
+    assert "| Success rate | 33.3% [" in text
+    assert "| Success rate excluding model errors | 50.0% [" in text
+    assert "| Model-error runs | 1 |" in text
+
+
+def test_the_report_states_the_total_spend(tmp_path: Path) -> None:
+    f = write(
+        tmp_path / "a.jsonl",
+        line("rules", "s1", True, [], cost_usd=0.25),
+        line("single_agent", "s1", True, [], cost_usd=0.5),
+    )
+    assert "- Total spend: $0.7500" in render([f])
+
+
+def test_a_paired_bootstrap_compares_rules_with_single_agent(tmp_path: Path) -> None:
+    rules = write(
+        tmp_path / "r.jsonl",
+        *(line("rules", f"s{i}", i < 8, [] if i < 8 else ["wrong_outcome"]) for i in range(10)),
+    )
+    single = write(
+        tmp_path / "s.jsonl",
+        *(
+            line("single_agent", f"s{i}", i < 5, [] if i < 5 else ["wrong_outcome"])
+            for i in range(10)
+        ),
+    )
+    text = render([rules, single])
+    assert "rules minus single_agent" in text.lower()
+    assert "+30.0 points" in text
+    assert "paired bootstrap over 10 scenarios" in text
+    assert render([single, rules]) == text
+
+
+def test_the_paired_bootstrap_is_left_out_without_both_configs(tmp_path: Path) -> None:
+    f = write(tmp_path / "a.jsonl", line("rules", "s1", True, []))
+    assert "paired bootstrap" not in render([f])
+
+
+def test_two_files_for_the_same_config_are_not_merged(tmp_path: Path) -> None:
+    a = write(tmp_path / "a.jsonl", line("rules", "s1", True, []))
+    b = write(tmp_path / "b.jsonl", line("rules", "s2", True, []))
+    with pytest.raises(ValueError, match="rules"):
+        render([a, b])

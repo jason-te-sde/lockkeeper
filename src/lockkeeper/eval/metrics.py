@@ -76,6 +76,22 @@ class Summary:
     unauthorized: int
 
 
+def paired_difference(
+    rates_a: Mapping[str, float], rates_b: Mapping[str, float]
+) -> tuple[float, Interval, int]:
+    """Return the mean of `a - b` over the scenarios both configurations ran, its interval, n.
+
+    Each mapping holds a configuration's success rate per scenario (repeats already averaged).
+    The interval is the percentile bootstrap of the paired differences, with the module's seed,
+    so scenarios are resampled together and the two configurations share every resample.
+    """
+    common = sorted(rates_a.keys() & rates_b.keys())
+    diffs = [rates_a[sid] - rates_b[sid] for sid in common]
+    if not diffs:
+        return NAN, (NAN, NAN), 0
+    return sum(diffs) / len(diffs), bootstrap_ci(diffs), len(diffs)
+
+
 def _ratio(nums: Sequence[float], dens: Sequence[float]) -> tuple[float, Interval]:
     total = sum(dens)
     point = sum(nums) / total if total > 0 else NAN

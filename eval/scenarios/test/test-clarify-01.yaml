@@ -1,0 +1,16 @@
+id: test-clarify-01
+split: test
+category: clarify
+requester: dana
+fixture: base
+request: close the safari one
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-1
+    - WEB-2
+    - WEB-12
+  must_cite: []
+gold: []

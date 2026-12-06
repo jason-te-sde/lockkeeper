@@ -1,0 +1,23 @@
+id: test-status-08
+split: test
+category: status_question
+requester: omar
+fixture: base
+request: which API tickets have a due date set?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - API-7
+    - API-14
+    - API-21
+  must_cite:
+  - API-7
+  - API-14
+  - API-21
+gold:
+- - tool: search_issues
+    args:
+      jql: project = API AND duedate is not EMPTY
+      limit: 50

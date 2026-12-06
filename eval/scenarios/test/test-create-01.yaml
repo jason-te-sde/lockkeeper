@@ -1,0 +1,25 @@
+id: test-create-01
+split: test
+category: create
+requester: dana
+fixture: base
+request: can u file a bug for the checkout page, coupon field accepts negative numbers. WEB project
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Bug
+      summary_contains_any:
+      - coupon
+      - negative
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Bug
+      summary: Coupon field accepts negative numbers
+      description: The checkout coupon field accepts negative values.

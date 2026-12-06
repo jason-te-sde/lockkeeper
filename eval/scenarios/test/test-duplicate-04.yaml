@@ -1,0 +1,18 @@
+id: test-duplicate-04
+split: test
+category: duplicate
+requester: riya
+fixture: base
+request: 'File a bug: Apple Pay button never shows up in Safari checkout'
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-12
+  must_cite:
+  - WEB-12
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-12

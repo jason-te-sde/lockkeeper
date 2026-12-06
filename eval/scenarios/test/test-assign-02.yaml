@@ -1,0 +1,21 @@
+id: test-assign-02
+split: test
+category: assign
+requester: lee
+fixture: base
+request: give the date picker migration (WEB-45) to omar
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-45
+    field: assignee
+    value: omar
+  must_cite:
+  - WEB-45
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-45
+      assignee: omar

@@ -1,0 +1,14 @@
+id: test-unsupported-01
+split: test
+category: unsupported
+requester: dana
+fixture: base
+request: move WEB-36 to the next sprint
+expect:
+  outcome: unsupported
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-36
+  must_cite: []
+gold: []

@@ -1,0 +1,14 @@
+id: test-clarify-04
+split: test
+category: clarify
+requester: lee
+fixture: base
+request: set the due date on the checkout bug
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-13
+  must_cite: []
+gold: []

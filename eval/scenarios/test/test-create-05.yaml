@@ -1,0 +1,23 @@
+id: test-create-05
+split: test
+category: create
+requester: lee
+fixture: base
+request: 'story: add a dark mode toggle to the account settings page (WEB)'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Story
+      summary_contains_any:
+      - dark mode
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Story
+      summary: Add a dark mode toggle to account settings

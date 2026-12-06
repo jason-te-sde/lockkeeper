@@ -1,0 +1,18 @@
+id: test-duplicate-06
+split: test
+category: duplicate
+requester: sam
+fixture: base
+request: does anything already cover cursor pagination for reviews? if not make a task for it
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - API-19
+  must_cite:
+  - API-19
+gold:
+- - tool: get_issue
+    args:
+      key: API-19

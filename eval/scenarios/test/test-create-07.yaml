@@ -1,0 +1,29 @@
+id: test-create-07
+split: test
+category: create
+requester: sam
+fixture: base
+request: 'bug: wishlist page crashes when its empty, WEB, low priority, add label wishlist'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Bug
+      summary_contains_any:
+      - wishlist
+      labels_include:
+      - wishlist
+      priority: Low
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Bug
+      summary: Wishlist page crashes when empty
+      priority: Low
+      labels:
+      - wishlist

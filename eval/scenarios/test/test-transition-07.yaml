@@ -1,0 +1,21 @@
+id: test-transition-07
+split: test
+category: transition
+requester: lee
+fixture: base
+request: start the API N+1 query ticket
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: API-8
+    field: status
+    value: In Progress
+  must_cite:
+  - API-8
+gold:
+- - tool: transition_issue
+    args:
+      key: API-8
+      to_status: In Progress

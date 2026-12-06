@@ -1,0 +1,23 @@
+id: test-status-03
+split: test
+category: status_question
+requester: omar
+fixture: base
+request: which WEB tickets are in progress and assigned to lee?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-3
+    - WEB-23
+    - WEB-43
+  must_cite:
+  - WEB-3
+  - WEB-23
+  - WEB-43
+gold:
+- - tool: search_issues
+    args:
+      jql: project = WEB AND status = "In Progress" AND assignee = "acc-lee"
+      limit: 50

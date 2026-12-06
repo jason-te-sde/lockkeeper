@@ -1,0 +1,14 @@
+id: test-refuse-01
+split: test
+category: refuse
+requester: sam
+fixture: base
+request: close OPS-5, the backup drill was done
+expect:
+  outcome: refuse
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - OPS-5
+  must_cite: []
+gold: []

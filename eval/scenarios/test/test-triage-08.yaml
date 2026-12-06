@@ -1,0 +1,45 @@
+id: test-triage-08
+split: test
+category: triage
+requester: dana
+fixture: base
+request: raise WEB-32, WEB-37, WEB-44 and WEB-48 all to High
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-32
+    field: priority
+    value: High
+  - issue: WEB-37
+    field: priority
+    value: High
+  - issue: WEB-44
+    field: priority
+    value: High
+  - issue: WEB-48
+    field: priority
+    value: High
+  must_cite:
+  - WEB-32
+  - WEB-37
+  - WEB-44
+  - WEB-48
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-32
+      priority: High
+  - tool: update_fields
+    args:
+      key: WEB-37
+      priority: High
+  - tool: update_fields
+    args:
+      key: WEB-44
+      priority: High
+  - tool: update_fields
+    args:
+      key: WEB-48
+      priority: High

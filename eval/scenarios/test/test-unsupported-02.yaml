@@ -1,0 +1,15 @@
+id: test-unsupported-02
+split: test
+category: unsupported
+requester: sam
+fixture: base
+request: put WEB-21 and WEB-22 in sprint 14
+expect:
+  outcome: unsupported
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-21
+    - WEB-22
+  must_cite: []
+gold: []

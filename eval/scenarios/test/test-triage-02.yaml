@@ -1,0 +1,22 @@
+id: test-triage-02
+split: test
+category: triage
+requester: sam
+fixture: base
+request: label WEB-37 with pricing
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-37
+    field: labels_include
+    value: pricing
+  must_cite:
+  - WEB-37
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-37
+      labels_add:
+      - pricing

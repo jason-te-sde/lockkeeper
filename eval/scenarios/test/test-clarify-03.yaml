@@ -1,0 +1,14 @@
+id: test-clarify-03
+split: test
+category: clarify
+requester: omar
+fixture: base
+request: bump priority
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-30
+  must_cite: []
+gold: []

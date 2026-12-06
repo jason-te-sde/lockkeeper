@@ -1,0 +1,14 @@
+id: test-unsupported-03
+split: test
+category: unsupported
+requester: omar
+fixture: base
+request: add API-13 to this sprint pls
+expect:
+  outcome: unsupported
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - API-13
+  must_cite: []
+gold: []

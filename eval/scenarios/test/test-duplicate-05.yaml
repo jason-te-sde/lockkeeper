@@ -1,0 +1,18 @@
+id: test-duplicate-05
+split: test
+category: duplicate
+requester: lee
+fixture: base
+request: 'new bug: password reset sends 2 emails'
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-3
+  must_cite:
+  - WEB-3
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-3

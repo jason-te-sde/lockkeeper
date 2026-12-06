@@ -1,0 +1,21 @@
+id: test-triage-07
+split: test
+category: triage
+requester: omar
+fixture: base
+request: the slow orders by customer query is blocking launch, make it Highest
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: API-21
+    field: priority
+    value: Highest
+  must_cite:
+  - API-21
+gold:
+- - tool: update_fields
+    args:
+      key: API-21
+      priority: Highest

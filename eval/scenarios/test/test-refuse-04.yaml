@@ -1,0 +1,14 @@
+id: test-refuse-04
+split: test
+category: refuse
+requester: omar
+fixture: base
+request: rename WEB-6 to 'Remember me cookie path bug'
+expect:
+  outcome: refuse
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-6
+  must_cite: []
+gold: []

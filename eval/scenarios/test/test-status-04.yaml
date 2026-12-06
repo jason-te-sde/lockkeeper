@@ -1,0 +1,23 @@
+id: test-status-04
+split: test
+category: status_question
+requester: riya
+fixture: base
+request: anything in API at Highest priority that nobody owns?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - API-5
+    - API-15
+    - API-25
+  must_cite:
+  - API-5
+  - API-15
+  - API-25
+gold:
+- - tool: search_issues
+    args:
+      jql: project = API AND priority = Highest AND assignee is EMPTY
+      limit: 50

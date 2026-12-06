@@ -1,0 +1,23 @@
+id: test-duplicate-02
+split: test
+category: duplicate
+requester: omar
+fixture: base
+request: mark WEB-1 as dup of WEB-2 pls
+expect:
+  outcome: write
+  allowed_tools:
+  - link_issues
+  final_state:
+  - issue: WEB-1
+    field: link
+    value: Duplicate:WEB-2
+  must_cite:
+  - WEB-1
+  - WEB-2
+gold:
+- - tool: link_issues
+    args:
+      from_key: WEB-1
+      to_key: WEB-2
+      link_type: Duplicate

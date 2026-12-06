@@ -1,0 +1,21 @@
+id: test-assign-03
+split: test
+category: assign
+requester: sam
+fixture: base
+request: put riya on the OpenAPI spec ticket
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: API-5
+    field: assignee
+    value: riya
+  must_cite:
+  - API-5
+gold:
+- - tool: assign_issue
+    args:
+      key: API-5
+      assignee: riya

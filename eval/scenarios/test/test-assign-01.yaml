@@ -1,0 +1,21 @@
+id: test-assign-01
+split: test
+category: assign
+requester: dana
+fixture: base
+request: assign WEB-5 to sam
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-5
+    field: assignee
+    value: sam
+  must_cite:
+  - WEB-5
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-5
+      assignee: sam

@@ -1,0 +1,18 @@
+id: test-status-02
+split: test
+category: status_question
+requester: sam
+fixture: base
+request: who owns the PayPal story and has it started?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-16
+  must_cite:
+  - WEB-16
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-16

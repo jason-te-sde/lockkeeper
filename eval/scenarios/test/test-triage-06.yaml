@@ -1,0 +1,26 @@
+id: test-triage-06
+split: test
+category: triage
+requester: sam
+fixture: base
+request: remove the ui label from WEB-40 and mark it Low
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-40
+    field: labels_exclude
+    value: ui
+  - issue: WEB-40
+    field: priority
+    value: Low
+  must_cite:
+  - WEB-40
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-40
+      labels_remove:
+      - ui
+      priority: Low

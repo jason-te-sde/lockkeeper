@@ -1,0 +1,14 @@
+id: test-clarify-02
+split: test
+category: clarify
+requester: sam
+fixture: base
+request: assign it to lee
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-5
+  must_cite: []
+gold: []

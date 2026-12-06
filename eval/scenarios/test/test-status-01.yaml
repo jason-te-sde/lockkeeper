@@ -1,0 +1,18 @@
+id: test-status-01
+split: test
+category: status_question
+requester: dana
+fixture: base
+request: what's the status of WEB-3?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-3
+  must_cite:
+  - WEB-3
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-3

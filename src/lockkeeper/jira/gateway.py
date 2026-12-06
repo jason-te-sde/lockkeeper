@@ -160,6 +160,22 @@ class JiraGateway:
         """Search the read scope for issues carrying a label. Internal, for reconciliation."""
         return self.search(f"labels = {quote_jql(label)}", limit=5)
 
+    def created_key_by_label(self, label: str) -> str | None:
+        """Return the key of the issue carrying a lockkeeper idempotency label, if indexed.
+
+        Internal, for reconciling a create whose answer was lost. The label is unique per
+        action, so the search has no read scope: an issue that turned restricted after it
+        was created must still be found, or the create would be repeated. Only the key
+        leaves this method, never any content, and an unrelated label is refused.
+
+        Raises:
+            ValueError: The label is not a lockkeeper idempotency label.
+        """
+        if not label.startswith(RESERVED_PREFIX):
+            raise ValueError("only an idempotency label can be looked up unscoped")
+        found = self._client.search(f"labels = {quote_jql(label)}", fields=FIELDS, limit=5)
+        return found[0].key if found else None
+
     # -- guarded reads on the write path -----------------------------------------------------
 
     def guard_write(self, key: str) -> Issue:

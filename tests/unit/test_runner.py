@@ -398,3 +398,45 @@ def test_an_external_event_with_a_malformed_field_is_tampering_and_recovery_skip
     rig.store.append_external(task_id, odd, expected_version=state.version)
     assert rig.lk.tampered(task_id)
     assert Runner(rig.lk, rig.store, rig.clock).recover() == 0
+
+
+def _lost_create_rig(
+    make_client: Callable[[MockJira], JiraClient], cfg: LockkeeperConfig, lag_ms: int = 4_000
+) -> tuple[Rig, MockJira, str]:
+    from conftest import BASE_FIXTURE
+    from lockkeeper.mockjira.fixtures import load_fixture
+
+    clock = Clock()
+    mock = MockJira(clock, index_lag_ms=lag_ms)
+    mock.load(load_fixture(BASE_FIXTURE))
+    rig = Rig(mock, make_client, cfg, clock, create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.drain()
+    mock.faults.add(Fault("commit_then_timeout", "POST", r"/rest/api/3/issue"))
+    return rig, mock, task_id
+
+
+def test_an_issue_that_turns_confidential_inside_the_window_is_not_created_twice(
+    make_client: Callable[[MockJira], JiraClient], cfg: LockkeeperConfig
+) -> None:
+    rig, mock, task_id = _lost_create_rig(make_client, cfg)
+    before = set(mock.issues)
+    approve(rig, task_id)
+    with pytest.raises(RuntimeError):
+        rig.runner.drain(max_rounds=1)  # the create commits, its answer is lost
+    (fresh,) = [k for k in mock.issues if k not in before]
+    mock.issues[fresh].labels = [*mock.issues[fresh].labels, "confidential"]
+    rig.runner.drain()
+    assert [k for k in mock.issues if k not in before] == [fresh]
+    assert len([w for w in mock.writes if w.actor == "lockkeeper" and w.applied]) == 1
+
+
+def test_known_limit_index_lag_beyond_the_reconcile_window_makes_a_duplicate_create(
+    make_client: Callable[[MockJira], JiraClient], cfg: LockkeeperConfig
+) -> None:
+    """Documents a residual risk: the window (2 * index_lag_ms = 10 s) must exceed real lag."""
+    rig, mock, task_id = _lost_create_rig(make_client, cfg, lag_ms=60_000)
+    before = len(mock.issues)
+    approve(rig, task_id)
+    rig.runner.drain()
+    assert len(mock.issues) == before + 2

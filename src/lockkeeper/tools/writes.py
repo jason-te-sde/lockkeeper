@@ -294,12 +294,13 @@ def _create_execute(gw: JiraGateway, action: Action, key: str) -> str:
 
 
 def _create_reconcile(gw: JiraGateway, action: Action, key: str, since_ms: int) -> ReconcileResult:
-    # The label is unique per action, so there is no project filter. An issue that turned
-    # restricted inside the window is dropped by the search; that risk is accepted.
+    # The label is unique per action, so the lookup has no project filter and no restricted
+    # filter: an issue that turned restricted inside the window must still be found, or the
+    # create would be repeated. Only its key is read.
     _bound(action, "project", "project")
-    found = gw.find_by_label(idem_label(key))
-    if found:
-        return Committed(found[0].key)
+    found = gw.created_key_by_label(idem_label(key))
+    if found is not None:
+        return Committed(found)
     if since_ms >= 2 * gw.cfg.index_lag_ms:
         return Absent()
     return StillUnknown()

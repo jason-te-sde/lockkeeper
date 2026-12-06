@@ -77,6 +77,17 @@ def test_find_by_label_is_scoped_and_quotes_the_label(gw: JiraGateway, mock: Moc
     assert gw.find_by_label('x" OR project = HR OR labels = "y') == []
 
 
+def test_created_key_by_label_finds_a_restricted_issue_by_key_only(
+    gw: JiraGateway, mock: MockJira
+) -> None:
+    assert gw.created_key_by_label("lk-nothing") is None
+    key = _confidential_key(mock)
+    mock.issues[key].labels.append("lk-here")
+    assert gw.created_key_by_label("lk-here") == key
+    with pytest.raises(ValueError, match="idempotency"):
+        gw.created_key_by_label("confidential")
+
+
 def test_guard_write_reads_through_the_write_client(
     mock: MockJira,
     clock: Clock,

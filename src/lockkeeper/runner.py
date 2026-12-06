@@ -58,7 +58,7 @@ class Runner:
         self._running: set[str] = set()
         self._dirty: set[str] = set()
         self._timers: dict[str, int] = {}
-        self._failures: dict[str, int] = {}
+        self._failures: dict[str, tuple[int, int]] = {}
         self._stopping = False
         self._threads: list[threading.Thread] = []
 
@@ -195,20 +195,27 @@ class Runner:
 
         Only the exception's type name is kept: the text of an error may carry Jira-supplied
         data. Retries back off as min(2**n, 30) seconds after the n-th consecutive failure.
+        Notices are keyed by the time the streak began plus the failure number, so streaks never
+        collide with each other, even across a restart (the in-memory count starts over then).
+
+        Giving up is not sticky: a later enqueue (a decision, a cancel, a restart) starts the
+        task again with a fresh set of attempts.
         """
-        n = self._failures.get(task_id, 0) + 1
+        now = self._clock.now_ms()
+        began, n = self._failures.get(task_id, (now, 0))
+        n += 1
         with contextlib.suppress(Exception):
-            self._service.record_runner_error(task_id, error, str(n))
+            self._service.record_runner_error(task_id, error, f"{began}:{n}")
         if n >= MAX_FAILURES:
             self._failures.pop(task_id, None)
             with contextlib.suppress(Exception):
                 self._service.record_runner_error(
-                    task_id, f"gave up after {n} failures; last error {error}", "final"
+                    task_id, f"gave up after {n} failures; last error {error}", f"{began}:final"
                 )
             return None
-        self._failures[task_id] = n
+        self._failures[task_id] = (began, n)
         backoff_s: int = min(2**n, MAX_BACKOFF_S)
-        return self._clock.now_ms() + backoff_s * 1000
+        return now + backoff_s * 1000
 
     def _wake_at(self, task_id: str, state: TaskState) -> int | None:
         """When the task needs to run again without anyone asking, or None."""

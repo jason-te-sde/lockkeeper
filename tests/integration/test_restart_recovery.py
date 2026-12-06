@@ -59,6 +59,20 @@ def lingering(marker: str) -> list[str]:
     return [line for line in out.splitlines() if marker in line]
 
 
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie still answers signal 0; ask ps for its state.
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
 def test_a_server_killed_mid_write_recovers_with_exactly_one_write(
     dsn: str, served: tuple[MockJira, str], tmp_path: Path
 ) -> None:
@@ -103,12 +117,24 @@ def test_a_server_killed_mid_write_recovers_with_exactly_one_write(
             first.communicate()
             raise
         assert first.returncode == -signal.SIGKILL, err
-        # The MCP server lives in its own session, so the kill did not reach it. It must notice
-        # that its parent is gone (stdin closed) and exit by itself.
+        # The child listed its own children just before it died: the MCP server must have been
+        # running, or the check below would pass vacuously.
+        servers = [
+            line.removeprefix("child=").split(None, 1)
+            for line in out.splitlines()
+            if line.startswith("child=")
+        ]
+        servers = [parts for parts in servers if "lockkeeper.mcp_server" in parts[1]]
+        assert servers, f"no MCP server was running at the kill; child output: {out!r}"
+        assert all(marker in parts[1] for parts in servers)
+        # It lives in its own session, so the kill did not reach it. It must notice that its
+        # parent is gone (stdin closed) and exit by itself; pkill below is cleanup only.
+        pids = [int(parts[0]) for parts in servers]
         deadline = time.monotonic() + 10
-        while lingering(marker) and time.monotonic() < deadline:
+        while any(alive(pid) for pid in pids) and time.monotonic() < deadline:
             time.sleep(0.1)
-        assert lingering(marker) == [], "an orphaned MCP server did not exit on its own"
+        assert not any(alive(pid) for pid in pids), "an orphaned MCP server did not exit by itself"
+        assert lingering(marker) == []
         task_id = out.split("task_id=", 1)[1].split()[0]
         assert [w for w in mock.writes if w.actor == "lockkeeper"] == []
         with psycopg.connect(dsn) as conn:

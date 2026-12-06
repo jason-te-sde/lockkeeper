@@ -128,6 +128,8 @@ def _run_server(
         uvicorn.Config(create_http_app(built), host=ns.host, port=ns.port, log_level="warning")
     )
     servers.append(server)
+    if stopping.is_set():
+        server.should_exit = True
 
     def serve_api() -> None:
         # uvicorn calls sys.exit when it cannot bind; the caller reads that from `started`.

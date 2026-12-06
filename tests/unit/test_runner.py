@@ -262,14 +262,34 @@ def test_repeating_a_failure_record_does_not_add_rows(make_rig: Callable[..., Ri
     assert len(rig.meta.notifications(task_id)) == 1
 
 
-def test_a_success_resets_the_failure_count(make_rig: Callable[..., Rig]) -> None:
-    rig = make_rig([reply(text="a"), reply(text="b")])
-    calls = flaky(rig, 5)
-    first = rig.lk.submit("dana", "one")
+def test_two_failure_streaks_both_keep_their_notices(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig([reply(text="a")])
+    real = rig.lk.run
+    plan = ["fail", "ok"]  # streak 1: one failure, then success
+
+    def run(task: str) -> Any:
+        if plan.pop(0) == "fail":
+            raise RuntimeError("detail")
+        return real(task)
+
+    def errors() -> list[str]:
+        return [n.effect_id for n in rig.meta.notifications(task_id) if n.kind == "runner_error"]
+
+    rig.lk.run = run  # type: ignore[assignment]
+    task_id = rig.lk.submit("dana", "one")
     rig.runner.drain()
-    assert rig.lk.state(first).status is TaskStatus.DONE
-    assert len(calls) == 6
-    assert rig.runner._failures == {}
+    assert rig.lk.state(task_id).status is TaskStatus.DONE
+    assert len(errors()) == 1
+
+    # Streak 2 on the same task: six failures, then it gives up.
+    plan[:] = ["fail"] * 6
+    rig.clock.advance_to(rig.clock.now_ms() + 1000)
+    rig.runner.enqueue(task_id)
+    rig.runner.drain()
+    assert plan == []
+    ids = errors()
+    assert len(ids) == 1 + 6 + 1
+    assert len(set(ids)) == len(ids)
 
 
 def test_threads_run_tasks_and_survive_an_error(make_rig: Callable[..., Rig]) -> None:

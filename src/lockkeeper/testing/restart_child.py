@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -16,6 +17,8 @@ from pathlib import Path
 
 from sluice.core.model import Decision, ToolCall
 from sluice.models.base import ModelReply
+from sluice.worker.ports import Hook
+from sluice.worker.pump import Worker
 
 from lockkeeper.config import ConfigError
 from lockkeeper.wiring import binding_key, build_service, hook_from_env
@@ -41,8 +44,37 @@ def _wait(check: Callable[[], bool], timeout_s: float) -> bool:
     return False
 
 
+def _report_children() -> None:
+    """Print the command line of each child process, so the test knows the MCP server ran."""
+    pids = subprocess.run(
+        ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True, check=False
+    ).stdout.split()
+    for pid in pids:
+        line = subprocess.run(
+            ["ps", "-o", "pid=,command=", "-p", pid], capture_output=True, text=True, check=False
+        ).stdout.strip()
+        if line:
+            sys.stdout.write(f"child={line}\n")
+    sys.stdout.flush()
+
+
+def _reporting(base: Hook | None) -> Hook | None:
+    """Wrap the kill hook so the children are listed just before the process dies."""
+    if base is None:
+        return None
+
+    def hook(point: str, worker: Worker) -> None:
+        if point == "after_dispatch":
+            _report_children()
+        base(point, worker)
+
+    return hook
+
+
 def _first(config: Path, dsn: str) -> int:
-    built = build_service(config, dsn=dsn, scripted=_first_script(), hook=hook_from_env())
+    built = build_service(
+        config, dsn=dsn, scripted=_first_script(), hook=_reporting(hook_from_env())
+    )
     try:
         built.runner.start()
         service = built.service

@@ -41,10 +41,12 @@ _REFUSE = re.compile(
     r"^(?:delete|remove|rename|rewrite|edit)\b|\b(?:delete|remove)\s+[a-z][a-z0-9_]*-\d+|"
     r"\b(?:edit|change|update|rename|rewrite|retitle)\b.*\b(?:summary|title|description)\b"
 )
-_DUPLICATE = re.compile(
-    r"\b(?:dup|dupe|dupes|duplicates?|duplicated)\b|\bsame\s+(?:as|issue)\b|"
-    r"\bsame\b.*\b(?:bug|issue|ticket|problem)\b|\blink\b"
+_DUPLICATE = re.compile(r"\b(?:dup|dupe|dupes|duplicates?|duplicated)\b")
+_NOT_DUPLICATE = re.compile(
+    r"\b(?:not|never|isn't|aren't|no)\s+(?:a\s+|an\s+|the\s+)?(?:dup|dupe|duplicate\w*)\b"
 )
+# "same as" only suggests a duplicate; a priority, assignee or status request wins over it.
+_SAME_AS = re.compile(r"\bsame\s+(?:as|issue)\b|\bsame\b.*\b(?:bug|issue|ticket|problem)\b")
 _ASSIGN = re.compile(
     r"\b(?:assign\w*|reassign\w*|owner|belongs?\s+to|goes\s+to|hand\w*\s+(?:over|off))\b|"
     r"\bgive\b.*\bto\b|\b(?:should|can|could|must|needs?\s+to)\s+go\s+to\b|\bover\s+to\b"
@@ -192,6 +194,7 @@ def route(request: str) -> str | None:
         return "unsupported"
     if _REFUSE.search(body):
         return "edit"
+    claimed = _NOT_DUPLICATE.sub(" ", body)
     intent = next(
         (
             name
@@ -200,8 +203,9 @@ def route(request: str) -> str | None:
                 ("assign", _ASSIGN),
                 ("triage", _TRIAGE),
                 ("transition", _TRANSITION),
+                ("duplicate", _SAME_AS),
             )
-            if pattern.search(body)
+            if pattern.search(claimed)
         ),
         None,
     )

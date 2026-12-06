@@ -341,3 +341,22 @@ def test_an_issue_key_or_another_verb_beats_the_create_route(
     request_text: str, intent: str | None
 ) -> None:
     assert route(request_text) == intent
+
+
+@pytest.mark.parametrize(
+    ("request_text", "intent"),
+    [
+        ("link WEB-1 to WEB-2 as blocks", None),
+        ("link the two onboarding tickets", None),
+        ("set WEB-4 to High, same as WEB-9", "triage"),
+        ("set WEB-3 to done, it is not a duplicate", "transition"),
+        ("WEB-3 isn't a dup, start it", "transition"),
+        ("WEB-4 is the same as WEB-2", "duplicate"),
+        ("link WEB-4 as a duplicate of WEB-2", "duplicate"),
+        ("WEB-7 and WEB-8 are the same bug", "duplicate"),
+    ],
+)
+def test_only_a_duplicate_word_or_a_bare_same_as_routes_to_duplicate(
+    request_text: str, intent: str | None
+) -> None:
+    assert route(request_text) == intent

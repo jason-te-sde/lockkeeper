@@ -1,0 +1,68 @@
+[project]
+name = "lockkeeper"
+version = "0.1.0"
+description = "A Jira work agent with human approval, built on the sluice durable agent runtime."
+license = { text = "MIT" }
+authors = [{ name = "Jason Te" }]
+requires-python = ">=3.12"
+dependencies = [
+    "sluice",
+    "httpx",
+    "pydantic>=2",
+    "fastapi",
+    "uvicorn",
+    "starlette",
+    "psycopg[binary]>=3.2",
+    "pyyaml",
+    "mcp",
+]
+
+[project.scripts]
+lockkeeper = "lockkeeper.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lockkeeper"]
+
+[tool.uv.sources]
+sluice = { git = "https://github.com/jason-te-sde/sluice", tag = "v0.1.0" }
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "D", "T20", "N", "PT"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "integration: needs LOCKKEEPER_TEST_DSN, skips itself without it",
+    "live: real model API, skips without DO_MODEL_ACCESS_KEY",
+    "mcp: spawns the stdio MCP server",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "hypothesis",
+    "mypy",
+    "ruff",
+    "types-PyYAML",
+]

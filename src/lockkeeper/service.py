@@ -383,7 +383,7 @@ class Lockkeeper:
             stored = self._store.read(task_id)
         except TaskNotFound:
             return False
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, AttributeError):
             # The log holds a record the codec cannot decode (a bad enum, a wrong shape).
             return True
         return any(
@@ -593,7 +593,10 @@ class Lockkeeper:
                 for tool_call in event.tool_calls:
                     for value in tool_call.args.values():
                         keys.update(k.upper() for k in KEY_TOKEN.findall(str(value)))
-        return {k for k in sorted(keys)[:MAX_STEP_KEYS] if self._probe(k, cache) == "restricted"}
+        ordered = sorted(keys)
+        found = {k for k in ordered[:MAX_STEP_KEYS] if self._probe(k, cache) == "restricted"}
+        # Past the cap a key is not probed, so it is hidden rather than shown unchecked.
+        return found | set(ordered[MAX_STEP_KEYS:])
 
     def _may_reject(self, user: str, requester: str, plan: list[Action]) -> bool:
         if user not in self._cfg.users:
@@ -811,32 +814,33 @@ class Lockkeeper:
             raise ValueError(f"score must be from 1 to 5, got {score}")
         self._meta.set_feedback(task_id, user, score, correction, self._now())
 
+    def _summary(
+        self, meta: TaskMeta, events: Sequence[Event], state: TaskState, *, finished: bool
+    ) -> TaskSummary:
+        plan = list(state.plan)
+        return TaskSummary(
+            task_id=meta.task_id,
+            requester=meta.requester,
+            request=meta.request,
+            lifecycle=lifecycle(state, events, finished),
+            created_at=meta.created_at,
+            plan_hash=state.plan_hash if plan else None,
+            actions=len(plan),
+            policy=required_policy(plan, self._cfg).value if plan else None,
+        )
+
     def recent(self, user: str, limit: int = 50) -> list[TaskSummary]:
         """List the newest tasks `user` requested."""
         out: list[TaskSummary] = []
         for meta in self._meta.tasks(limit, requester=user):
             try:
                 _, events, state = self._load(meta.task_id)
+                finished = self._meta.feedback(meta.task_id) is not None
+                out.append(self._summary(meta, events, state, finished=finished))
             except NotFound:
                 continue
             except Exception as exc:
                 self.note_unreadable(meta.task_id, exc)
-                continue
-            plan = list(state.plan)
-            out.append(
-                TaskSummary(
-                    task_id=meta.task_id,
-                    requester=meta.requester,
-                    request=meta.request,
-                    lifecycle=lifecycle(
-                        state, events, self._meta.feedback(meta.task_id) is not None
-                    ),
-                    created_at=meta.created_at,
-                    plan_hash=state.plan_hash if plan else None,
-                    actions=len(plan),
-                    policy=required_policy(plan, self._cfg).value if plan else None,
-                )
-            )
         return out
 
     def inbox(self, user: str) -> list[TaskSummary]:
@@ -850,34 +854,37 @@ class Lockkeeper:
                 if self.tampered(task_id):
                     continue
                 meta, events, state = self._load(task_id)
+                waiting = state.status is TaskStatus.AWAITING_APPROVAL
+                if not waiting or state.plan_hash != plan_hash:
+                    continue
+                if not may_approve(user, meta.requester, list(state.plan), self._cfg):
+                    continue
+                summary = self._summary(meta, events, state, finished=False)
             except NotFound:
                 continue
             except Exception as exc:
                 self.note_unreadable(task_id, exc)
                 continue
-            plan = list(state.plan)
-            if state.status is not TaskStatus.AWAITING_APPROVAL or state.plan_hash != plan_hash:
-                continue
-            if not may_approve(user, meta.requester, plan, self._cfg):
-                continue
             seen.add(task_id)
-            out.append(
-                TaskSummary(
-                    task_id=task_id,
-                    requester=meta.requester,
-                    request=meta.request,
-                    lifecycle=lifecycle(state, events, False),
-                    created_at=meta.created_at,
-                    plan_hash=plan_hash,
-                    actions=len(plan),
-                    policy=required_policy(plan, self._cfg).value if plan else None,
-                )
-            )
+            out.append(summary)
         return out
 
 
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _canonical_action(action: object) -> bool:
+    """Whether an edited action has the field types sluice declares for it."""
+    return (
+        isinstance(action, Action)
+        and isinstance(action.call_id, str)
+        and isinstance(action.tool, str)
+        and isinstance(action.args, dict)
+        and all(isinstance(k, str) for k in action.args)
+        and (action.target_ref is None or isinstance(action.target_ref, str))
+        and (action.target_version is None or isinstance(action.target_version, str))
+    )
 
 
 def _canonical_external(task_id: str, event: Event) -> bool:
@@ -902,7 +909,7 @@ def _canonical_external(task_id: str, event: Event) -> bool:
                 event.modified is None
                 or (
                     isinstance(event.modified, tuple)
-                    and all(isinstance(a, Action) for a in event.modified)
+                    and all(_canonical_action(a) for a in event.modified)
                 )
             )
             and APPROVAL_ID.fullmatch(event.approval_id) is not None

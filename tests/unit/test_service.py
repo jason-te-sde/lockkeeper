@@ -1413,3 +1413,90 @@ def test_outcome_prefixes_tolerate_markup_and_whitespace(
     task_id = rig.propose()
     view = rig.lk.view(task_id, "dana")
     assert (view.outcome_kind, view.answer) == (kind, answer)
+
+
+# -- nested fields of an edited plan, the probe cap and codec errors ----------------------------
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        {"target_ref": 5},
+        {"target_version": 5},
+        {"args": ["x"]},
+        {"args": {5: "x"}},
+        {"call_id": 5},
+        {"tool": None},
+    ],
+)
+def test_a_decision_whose_edited_action_has_a_mistyped_field_is_tampering_and_isolated(
+    make_rig: Callable[..., Rig], mutate: dict[str, Any]
+) -> None:
+    from lockkeeper.runner import Runner
+
+    rig = make_rig([self_plan()[0], self_plan()[0]])
+    bad = rig.propose("dana", "one")
+    good = rig.propose("dana", "two")
+    state = rig.lk.state(bad)
+    request = next(e for e in state.outstanding.values() if isinstance(e, RequestApproval))
+    apr = "apr_" + "0" * 24
+    modified = tuple(replace(a, **mutate) for a in state.plan)
+    event = ApprovalDecided(
+        f"{apr}:approve", rig.clock(), state.plan_hash or "", request.effect_id,
+        Decision.APPROVE, apr, "dana", rig.clock() + 10**9, "", modified,
+    )  # fmt: skip
+    rig.store.append_external(bad, event, expected_version=state.version)
+    assert rig.lk.tampered(bad)
+    assert [t.task_id for t in rig.lk.inbox("dana")] == [good]
+    assert [t.task_id for t in rig.lk.recent("dana")] in ([good], [good, bad], [bad, good])
+    assert Runner(rig.lk, rig.store, rig.lk._clock).recover() == 1
+
+
+def test_a_summary_that_cannot_be_built_skips_the_task_in_recent_and_inbox(
+    make_rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import lockkeeper.service as service_module
+
+    rig = make_rig(
+        [
+            reply(call("w1", "update_fields", key="WEB-2", priority="Low")),
+            reply(call("w2", "update_fields", key="WEB-2", priority="High")),
+        ]
+    )
+    bad = rig.propose("dana", "one")
+    good = rig.propose("dana", "two")
+    real = service_module.required_policy  # type: ignore[attr-defined]
+
+    def picky(plan: Any, cfg: Any) -> Any:
+        if plan and plan[0].args.get("priority") == "Low":
+            raise AttributeError("nested")
+        return real(plan, cfg)
+
+    monkeypatch.setattr(service_module, "required_policy", picky)
+    assert [t.task_id for t in rig.lk.recent("dana")] == [good]
+    assert [t.task_id for t in rig.lk.inbox("dana")] == [good]
+    assert len(_notices(rig, bad, "task_unreadable")) == 1
+
+
+def test_tampered_swallows_an_attribute_error_from_the_codec(make_rig: Callable[..., Rig]) -> None:
+    rig, bad, _ = _two_awaiting(make_rig)
+
+    def broken(task_id: str) -> Any:
+        raise AttributeError("'int' object has no attribute 'get'")
+
+    rig.store.read = broken  # type: ignore[method-assign]
+    assert rig.lk.tampered(bad)
+
+
+def test_keys_beyond_the_probe_cap_are_redacted_not_shown(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    secret = confidential_key(mock)
+    fillers = ", ".join(f"A-{i}" for i in range(1, 22))
+    rig = make_rig(
+        [reply(call("r1", "search_issues", jql=f"key in ({fillers}, {secret})")), reply(text="x")]
+    )
+    task_id = rig.propose()
+    blob = " ".join(s.text for s in rig.lk.view(task_id, "dana").steps)
+    assert secret not in blob
+    assert "[restricted issue]" in blob

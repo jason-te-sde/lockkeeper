@@ -87,6 +87,7 @@ PREFIXES: dict[str, OutcomeKind] = {
     "UNSUPPORTED:": "unsupported",
 }
 REDACTED = "[restricted issue]"
+MARKUP = " \t\r\n`*_"
 CANCEL_ATTEMPTS = 5
 WORKER_ONLY = "the task log holds an event that only a worker may write"
 TAMPERED = "the task log holds an event that no honest caller writes; the task was stopped"
@@ -533,9 +534,13 @@ class Lockkeeper:
     def _outcome(self, state: TaskState, restricted: set[str]) -> tuple[OutcomeKind, str | None]:
         text = self._redact(state.summary, restricted) if state.status is TaskStatus.DONE else None
         if text is not None:
+            body = text.lstrip(MARKUP)
+            opened_with_markup = body != text.lstrip()
             for prefix, kind in PREFIXES.items():
-                if text.startswith(prefix):
-                    return kind, text[len(prefix) :].strip()
+                if body.startswith(prefix):
+                    rest = body[len(prefix) :]
+                    # Markup around the prefix ("**REFUSE:** ...") is stripped from the answer.
+                    return kind, (rest.strip(MARKUP) if opened_with_markup else rest.strip())
         if any(st is ActionState.COMMITTED for st in state.action_states):
             return "write", text
         if text is not None:

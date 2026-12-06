@@ -1392,3 +1392,24 @@ def test_steps_never_show_a_restricted_key(make_rig: Callable[..., Rig], mock: M
     for hidden in (secret, "HR-1", "HR-2"):
         assert hidden not in blob
     assert "[restricted issue]" in blob
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "answer"),
+    [
+        ("`CLARIFY:` which one?", "clarify", "which one?"),
+        ("\n**REFUSE:** not allowed", "refuse", "not allowed"),
+        ("  __UNSUPPORTED:__ sprints", "unsupported", "sprints"),
+        ("**CLARIFY: which one?**", "clarify", "which one?"),
+        ("\t`REFUSE:`\n\nno", "refuse", "no"),
+        ("Note: CLARIFY: later", "answer", "Note: CLARIFY: later"),
+        ("clarify: lower case", "answer", "clarify: lower case"),
+    ],
+)
+def test_outcome_prefixes_tolerate_markup_and_whitespace(
+    make_rig: Callable[..., Rig], text: str, kind: str, answer: str
+) -> None:
+    rig = make_rig([reply(text=text)])
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    assert (view.outcome_kind, view.answer) == (kind, answer)

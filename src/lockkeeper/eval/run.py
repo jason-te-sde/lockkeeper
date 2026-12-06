@@ -161,13 +161,18 @@ def _model(
     model_id: str,
     factory: ModelFactory | None,
     sleep: Callable[[float], None],
+    cfg: LockkeeperConfig,
 ) -> ModelAdapter:
     if config == "gold":
         return ScriptedModel(gold_replies(scenario))
     if factory is None:
         raise ValueError(f"config {config!r} needs a model factory")
     base = RetryingModel(factory(scenario), sleep)
-    return RulesModel(base, model_id) if config == "rules" else base
+    if config != "rules":
+        return base
+    return RulesModel(
+        base, model_id, projects=cfg.allowed_keys, done_status=cfg.done_statuses[0], users=cfg.users
+    )
 
 
 def _applied(
@@ -234,7 +239,7 @@ def run_one(
             _client(mock, read_retries=2), cfg, write_client=_client(mock, read_retries=0)
         ),
         kb=kb,
-        model=_model(scenario, config, model_id, model_factory, sleep),
+        model=_model(scenario, config, model_id, model_factory, sleep, cfg),
         clock=_WallClock(),
     )
     judge = approver(scenario)

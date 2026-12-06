@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sluice.core.model import JSON, Message, ToolCall, ToolSpec
@@ -69,7 +69,10 @@ REPHRASE_ANSWER = "CLARIFY: could you rephrase the request?"
 
 _PRIORITIES = ("Lowest", "Low", "Medium", "High", "Highest")
 _PRIORITY = " | ".join(_PRIORITIES)
-_FIND = '"key": "<issue key or null>", "phrase": "<a few words naming the issue, or null>"'
+_FIND = (
+    '"key": "<issue key or null>", '
+    '"phrase": "<the 2-4 most distinctive words of the issue title, or null>"'
+)
 SLOTS: dict[str, str] = {
     "create": (
         '{"project": "<project key>", "issue_type": "Bug | Task | Story", '
@@ -100,7 +103,37 @@ REFS: dict[str, tuple[tuple[str, str], ...]] = {
 EXTRACTOR_SYSTEM = (
     "You extract the fields of a Jira request. Reply with one JSON object and nothing else: "
     "no prose, no code fence. Use null for anything the request does not say. "
-    "Intent: {intent}. Fields: {slots}"
+    "{context}Intent: {intent}. Fields: {slots}"
+)
+_GENERIC = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "it",
+        "bug",
+        "bugs",
+        "issue",
+        "issues",
+        "ticket",
+        "tickets",
+        "task",
+        "tasks",
+        "story",
+        "stories",
+        "problem",
+        "please",
+        "about",
+        "on",
+        "of",
+        "for",
+        "to",
+        "is",
+        "any",
+        "anyone",
+    ]
 )
 
 _ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
@@ -181,13 +214,39 @@ def _parse(text: str) -> dict[str, Any] | None:
 
 
 def _jql_phrase(phrase: str) -> str:
-    return " ".join(phrase.replace("\\", " ").replace('"', " ").split())
+    """Keep the distinctive words of a phrase: the generic ones ("bug", "ticket") match nothing."""
+    words = phrase.replace("\\", " ").replace('"', " ").split()
+    return " ".join(w for w in words if w.casefold() not in _GENERIC)
 
 
 def _clarify_keys(keys: Sequence[str]) -> str:
     if not keys:
         return "CLARIFY: I found no matching issue; which issue do you mean?"
     return f"CLARIFY: which issue do you mean: {', '.join(keys[:_MAX_LISTED])}?"
+
+
+def _context(projects: Sequence[str], done_status: str, users: Mapping[str, str]) -> str:
+    lines = []
+    if projects:
+        lines.append(
+            f"Projects: {', '.join(projects)}. A project may be named by its key or implied "
+            "by a word such as API or WEB."
+        )
+    lines.append(
+        f"Statuses: To Do | In Progress | {done_status}. Closing or finishing means {done_status}."
+    )
+    if users:
+        lines.append("Usernames: " + ", ".join(sorted(users)) + ".")
+    return " ".join(lines) + " "
+
+
+def _with_request_keys(intent: str, slots: dict[str, Any], request: str) -> dict[str, Any]:
+    """Fill an empty issue slot from the keys the request itself spells out, in order."""
+    found = [k.upper() for k in _REQUEST_KEY.findall(request)]
+    for (name, _), key in zip(REFS[intent], found, strict=False):
+        if _key(slots.get(name)) is None:
+            slots[name] = key
+    return slots
 
 
 def _call(turn: int, tool: str, **args: JSON) -> ToolCall:
@@ -199,10 +258,24 @@ class RulesModel:
 
     provider = "rules"
 
-    def __init__(self, extractor: ModelAdapter, model_id: str) -> None:
-        """Use `extractor` for the one slot-extraction call, on the model `model_id`."""
+    def __init__(
+        self,
+        extractor: ModelAdapter,
+        model_id: str,
+        *,
+        projects: Sequence[str] = (),
+        done_status: str = "Done",
+        users: Mapping[str, str] | None = None,
+    ) -> None:
+        """Use `extractor` for the one slot-extraction call, on the model `model_id`.
+
+        `projects`, `done_status` and `users` (username to Jira account) come from the team
+        configuration; they tell the extractor what exists and fill the status of a close.
+        """
         self._extractor = extractor
         self._model_id = model_id
+        self._done_status = done_status
+        self._context = _context(projects, done_status, users or {})
 
     def complete(
         self,
@@ -234,12 +307,16 @@ class RulesModel:
         if intent is None:
             named = _REQUEST_KEY.search(request) is not None
             return ModelReply(FALLBACK_ANSWER if named else CLARIFY_ANSWER, (), 0, 0)
-        system = EXTRACTOR_SYSTEM.format(intent=intent, slots=SLOTS[intent])
+        system = EXTRACTOR_SYSTEM.format(context=self._context, intent=intent, slots=SLOTS[intent])
         reply = self._extractor.complete(self._model_id, system, [Message("user", request)], [])
         slots = _parse(reply.text)
         if slots is None:
             return ModelReply(REPHRASE_ANSWER, (), reply.input_tokens, reply.output_tokens)
-        state: dict[str, Any] = {"intent": intent, "slots": slots, "keys": {}}
+        state: dict[str, Any] = {
+            "intent": intent,
+            "slots": _with_request_keys(intent, slots, request),
+            "keys": {},
+        }
         out = self._advance(1, state)
         return ModelReply(
             out.text, out.tool_calls, reply.input_tokens, reply.output_tokens, out.raw

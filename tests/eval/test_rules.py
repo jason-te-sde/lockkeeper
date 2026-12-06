@@ -237,3 +237,28 @@ def test_a_rejected_write_is_reported_not_retried() -> None:
     )
     assert final.tool_calls == ()
     assert final.text.startswith("I could not make this change")
+
+
+def test_a_lowercase_key_in_the_request_fills_an_empty_key_slot() -> None:
+    model = RulesModel(extractor(key=None, phrase=None, assignee="lee"), "m")
+    (call,) = turn(model, [Message("user", "api-16 should go to lee")]).tool_calls
+    assert (call.tool, call.args) == ("assign_issue", {"key": "API-16", "assignee": "lee"})
+
+
+def test_generic_words_are_dropped_from_the_search_phrase() -> None:
+    model = RulesModel(extractor(key=None, phrase="remember me checkbox bug"), "m")
+    first = turn(model, [Message("user", "what's going on with the remember me checkbox bug?")])
+    (search,) = first.tool_calls
+    assert search.args == {"jql": 'text ~ "remember me checkbox"'}
+
+
+def test_the_extractor_is_told_the_projects_statuses_and_usernames() -> None:
+    ext = extractor(project="API", issue_type="Task", summary="add limits")
+    model = RulesModel(
+        ext, "m", projects=("API", "WEB"), done_status="Done", users={"lee": "acc-lee"}
+    )
+    turn(model, [Message("user", "new API task: add limits")])
+    (seen,) = ext.requests
+    assert "Projects: API, WEB" in seen.system
+    assert "To Do | In Progress | Done" in seen.system
+    assert "Usernames: lee" in seen.system

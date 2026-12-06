@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
 import uuid
 from collections.abc import Callable, Collection, Sequence
@@ -35,7 +36,7 @@ from sluice.core.events import (
 )
 from sluice.core.model import TERMINAL, Action, ActionState, Decision, Outcome, TaskStatus
 from sluice.core.state import TaskState
-from sluice.core.step import fold
+from sluice.core.step import fold, step
 from sluice.models.base import ModelAdapter
 from sluice.store.base import DuplicateEvent, EventStore, TaskNotFound, VersionConflict
 from sluice.tools import PrepareError, ToolRegistry
@@ -313,9 +314,9 @@ class Lockkeeper:
         It folds the task fresh from the store and asks the policy again whether the approver
         may approve the plan being executed (the approved, possibly edited, plan), under the
         configuration in force now, and whether every project the action touches is writable.
-        It also requires the action to be the one on the card: same tool, target and identity
-        arguments as the proposal, so an approval recorded below `decide` cannot move a write
-        to another issue.
+        It also requires the action to be the one on the card and the approval to be a live,
+        single-use grant for it; see `_refusal`. A refusal is recorded as a notification, so the
+        reason is visible next to sluice's generic "approval invalid" rejection.
         """
 
         def authorize(approver: str, action: Action) -> bool:
@@ -323,14 +324,49 @@ class Lockkeeper:
                 _, events, state = self._load(task_id)
             except NotFound:
                 return False
-            plan = list(state.plan)
-            return (
-                _on_the_card(action, events)
-                and may_approve(approver, requester, plan, self._cfg)
-                and action_writable(action, self._cfg)
+            reason = self._refusal(approver, requester, action, events, state)
+            if reason is None:
+                return True
+            digest = hashlib.sha256(reason.encode()).hexdigest()[:8]
+            effect_id = f"{task_id}:authorization:{action.call_id}:{digest}"
+            self._meta.add_notification(
+                effect_id, task_id, "authorization_refused", reason, self._now()
             )
+            return False
 
         return authorize
+
+    def _refusal(
+        self,
+        approver: str,
+        requester: str,
+        action: Action,
+        events: Sequence[Event],
+        state: TaskState,
+    ) -> str | None:
+        """Why `action` may not run under the approval in force, or None if it may."""
+        plan = list(state.plan)
+        if not (
+            may_approve(approver, requester, plan, self._cfg) and action_writable(action, self._cfg)
+        ):
+            return "approver may not run the action under the current configuration"
+        grant = _grant(events, self._kernel, state)
+        if grant is None:
+            return "no approval decision was accepted for the plan"
+        decided, card = grant
+        record = self._approvals.get(state.approval_id or "")
+        if record is None or record.request_id != decided.request_id:
+            return "approval record does not belong to the request that was answered"
+        indexes = [i for i, planned in enumerate(plan) if planned == action]
+        if not indexes:
+            return "action is not in the approved plan"
+        edited = decided.modified is not None
+        on_card = [i for i in indexes if _matches_card(card, i, action, edited)]
+        if not on_card:
+            return "action differs from the approved card"
+        if all(_used(events, self._kernel, state, i) for i in on_card):
+            return "the approval was already used for this action"
+        return None
 
     def _registry(self) -> AbstractContextManager[ToolRegistry]:
         if self._tools is not None:
@@ -698,17 +734,66 @@ class Lockkeeper:
         return out
 
 
-def _on_the_card(action: Action, events: Sequence[Event]) -> bool:
-    """Whether `action` keeps the tool, target and identity arguments of the latest proposal."""
-    proposed = next((e.actions for e in reversed(events) if isinstance(e, ActionsPrepared)), ())
-    card = next((p for p in proposed if p.call_id == action.call_id), None)
+def _grant(
+    events: Sequence[Event], kernel: KernelConfig, state: TaskState
+) -> tuple[ApprovalDecided, list[Action]] | None:
+    """Return the decision the kernel accepted for the approval in force, and its card.
+
+    The card is the plan in the kernel's own fold just before that decision, so a proposal
+    appended to the log that the kernel ignored is never the card.
+    """
+    current = TaskState.initial(state.task_id)
+    found: tuple[ApprovalDecided, list[Action]] | None = None
+    for event in events:
+        after, _ = step(current, event, kernel)
+        if (
+            isinstance(event, ApprovalDecided)
+            and current.status is TaskStatus.AWAITING_APPROVAL
+            and after.status is TaskStatus.EXECUTING
+            and after.approval_id == event.approval_id
+        ):
+            found = (event, list(current.plan))
+        current = after
+    if found is None or found[0].approval_id != state.approval_id:
+        return None
+    return found
+
+
+def _matches_card(card: list[Action], index: int, action: Action, edited: bool) -> bool:
+    """Whether the action at `index` keeps what the card showed there."""
+    if index >= len(card):
+        return False
+    shown = card[index]
     return (
-        card is not None
-        and card.tool == action.tool
-        and card.target_ref == action.target_ref
-        and card.target_version == action.target_version
-        and all(card.args.get(name) == action.args.get(name) for name in IDENTITY_ARGS)
+        shown.tool == action.tool
+        and shown.target_ref == action.target_ref
+        and shown.target_version == action.target_version
+        and all(shown.args.get(name) == action.args.get(name) for name in IDENTITY_ARGS)
+        and (edited or shown.args == action.args)
     )
+
+
+def _used(events: Sequence[Event], kernel: KernelConfig, state: TaskState, index: int) -> bool:
+    """Whether an earlier run already used this approval's grant for the plan index.
+
+    A commit always uses it. A dispatch under another idempotency key does too; a dispatch
+    under the same key is the same attempt being retried after reconciliation.
+    """
+    key = state.action_keys[index] if index < len(state.action_keys) else None
+    current = TaskState.initial(state.task_id)
+    for event in events:
+        after, _ = step(current, event, kernel)
+        if isinstance(event, ActionCommitted | ActionDispatched | ReconcileResolved):
+            at = current.action_keys.index(event.key) if event.key in current.action_keys else None
+            same = at == index and current.approval_id == state.approval_id
+            if same and isinstance(event, ActionCommitted):
+                return True
+            if same and isinstance(event, ReconcileResolved) and event.outcome is Outcome.COMMITTED:
+                return True
+            if same and isinstance(event, ActionDispatched) and event.key != key:
+                return True
+        current = after
+    return False
 
 
 def _steps(events: Sequence[Event]) -> list[Step]:

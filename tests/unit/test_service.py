@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 from helpers import KERNEL, Rig, call, ours, reply, todo_key
 from sluice.approvals.decide import decide
-from sluice.core.model import Action, Decision
+from sluice.core.effects import RequestApproval
+from sluice.core.events import ActionRejected, ActionsPrepared
+from sluice.core.model import Action, Decision, TaskStatus
 from sluice.models.base import ModelReply
 from sluice.models.openai_compat import OpenAICompatAdapter
 from sluice.models.scripted import ScriptedModel
@@ -646,6 +648,99 @@ def test_an_approval_made_below_the_service_cannot_move_the_plan_to_another_issu
     rig.lk.run(task_id)
     assert ours(mock) == []
     assert rig.lk.view(task_id, "dana").plan[0].state == "rejected"
+
+
+def _events(rig: Rig, task_id: str) -> list[Any]:
+    return [se.event for se in rig.store.read(task_id)]
+
+
+def _create_twice() -> list[ModelReply]:
+    args: dict[str, Any] = {"project": "WEB", "issue_type": "Task", "summary": "dup"}
+    return [
+        reply(call("w1", "create_issue", **args)),
+        reply(call("w2", "create_issue", **args)),
+        reply(text="done"),
+    ]
+
+
+def _creates(mock: MockJira) -> list[Any]:
+    return [w for w in ours(mock) if w.path == "/rest/api/3/issue" and w.applied]
+
+
+def test_a_copied_approval_with_a_rewritten_request_runs_nothing(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(_create_twice())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    assert len(_creates(mock)) == 1
+    state = rig.lk.state(task_id)
+    assert state.status is TaskStatus.AWAITING_APPROVAL
+    assert state.plan_hash == view.plan_hash  # the same plan: the call id is not hashed
+    (first,) = rig.decisions(task_id)
+    request = next(
+        e.effect_id for e in state.outstanding.values() if isinstance(e, RequestApproval)
+    )
+    copy = replace(first, event_id="copy-1", at=rig.clock(), request_id=request)
+    rig.store.append_external(task_id, copy, expected_version=state.version)
+    rig.lk.run(task_id)
+    assert len(_creates(mock)) == 1
+    rejected = [e.reason for e in _events(rig, task_id) if isinstance(e, ActionRejected)]
+    assert rejected
+    assert all(r.startswith("approval invalid:") for r in rejected)
+
+
+def test_a_forged_proposal_does_not_become_the_card(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    state = rig.lk.state(task_id)
+    (proposed,) = state.plan
+    moved = replace(
+        proposed,
+        args={**proposed.args, "key": "WEB-3"},
+        target_ref="issue:WEB-3",
+        target_version=mock.issues["WEB-3"].updated,
+    )
+    forged = ActionsPrepared("forged-prep", rig.clock(), "no-such-effect", (moved,))
+    rig.store.append_external(task_id, forged, expected_version=state.version)
+    assert rig.lk.state(task_id).plan == state.plan  # the kernel ignores it
+    decide(
+        store=rig.store,
+        registry=rig.approvals,
+        cfg=KERNEL,
+        task_id=task_id,
+        plan_hash=state.plan_hash or "",
+        approver="dana",
+        decision=Decision.APPROVE,
+        now_ms=rig.clock(),
+        modified=[moved],
+    )
+    rig.lk.run(task_id)
+    assert ours(mock) == []
+    rejected = [e.reason for e in _events(rig, task_id) if isinstance(e, ActionRejected)]
+    assert [r.startswith("approval invalid:") for r in rejected] == [True]
+    notes = [n.text for n in rig.meta.notifications(task_id)]
+    assert "action differs from the approved card" in notes
+
+
+def test_an_approval_authorizes_each_index_once(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    (written,) = ours(mock)
+    state = rig.lk.state(task_id)
+    (action,) = state.plan
+    authorize = rig.lk._authorizer(task_id, "dana")
+    assert authorize("dana", action) is False  # already committed under this approval
+    assert written.applied
 
 
 # -- outcome kind, timeline, requests, redaction ----------------------------------------------

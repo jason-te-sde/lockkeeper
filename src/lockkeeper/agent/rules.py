@@ -264,7 +264,7 @@ def _context(projects: Sequence[str], done_status: str, users: Mapping[str, str]
     if projects:
         lines.append(
             f"Projects: {', '.join(projects)}. A project may be named by its key or implied "
-            "by a word such as API or WEB."
+            f"by a word such as {' or '.join(projects[:2])}."
         )
     lines.append(
         f"Statuses: To Do | In Progress | {done_status}. Closing or finishing means {done_status}."

@@ -379,3 +379,12 @@ def test_a_stray_status_word_does_not_override_the_target(
     model = RulesModel(extractor(key="WEB-3", to_status=extracted), "m", done_status="Done")
     (call,) = turn(model, [Message("user", request_text)]).tool_calls
     assert call.args["to_status"] == status
+
+
+def test_the_extractor_context_names_projects_from_the_configuration() -> None:
+    ext = extractor(project="OPS", issue_type="Task", summary="x")
+    model = RulesModel(ext, "m", projects=("OPS", "DATA"))
+    turn(model, [Message("user", "new task: x")])
+    (seen,) = ext.requests
+    assert "such as OPS or DATA" in seen.system
+    assert "API" not in seen.system

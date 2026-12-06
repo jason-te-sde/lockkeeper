@@ -6,7 +6,8 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from helpers import Rig, call, ours, reply, todo_key
+from helpers import KERNEL, Rig, call, ours, reply, todo_key
+from sluice.approvals.decide import decide
 from sluice.core.model import Action, Decision
 from sluice.models.base import ModelReply
 from sluice.models.openai_compat import OpenAICompatAdapter
@@ -615,6 +616,36 @@ def test_a_project_that_stopped_being_writable_blocks_execution(
     final = rig.lk.view(task_id, "dana")
     assert ours(mock) == []
     assert final.plan[0].state == "rejected"
+
+
+def test_an_approval_made_below_the_service_cannot_move_the_plan_to_another_issue(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    state = rig.lk.state(task_id)
+    (proposed,) = state.plan
+    other = mock.issues["WEB-3"]
+    moved = replace(
+        proposed,
+        args={**proposed.args, "key": "WEB-3"},
+        target_ref="issue:WEB-3",
+        target_version=other.updated,
+    )
+    decide(
+        store=rig.store,
+        registry=rig.approvals,
+        cfg=KERNEL,
+        task_id=task_id,
+        plan_hash=state.plan_hash or "",
+        approver="dana",
+        decision=Decision.APPROVE,
+        now_ms=rig.clock(),
+        modified=[moved],
+    )
+    rig.lk.run(task_id)
+    assert ours(mock) == []
+    assert rig.lk.view(task_id, "dana").plan[0].state == "rejected"
 
 
 # -- outcome kind, timeline, requests, redaction ----------------------------------------------

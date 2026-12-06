@@ -313,16 +313,21 @@ class Lockkeeper:
         It folds the task fresh from the store and asks the policy again whether the approver
         may approve the plan being executed (the approved, possibly edited, plan), under the
         configuration in force now, and whether every project the action touches is writable.
+        It also requires the action to be the one on the card: same tool, target and identity
+        arguments as the proposal, so an approval recorded below `decide` cannot move a write
+        to another issue.
         """
 
         def authorize(approver: str, action: Action) -> bool:
             try:
-                _, _, state = self._load(task_id)
+                _, events, state = self._load(task_id)
             except NotFound:
                 return False
             plan = list(state.plan)
-            return may_approve(approver, requester, plan, self._cfg) and action_writable(
-                action, self._cfg
+            return (
+                _on_the_card(action, events)
+                and may_approve(approver, requester, plan, self._cfg)
+                and action_writable(action, self._cfg)
             )
 
         return authorize
@@ -691,6 +696,19 @@ class Lockkeeper:
                 )
             )
         return out
+
+
+def _on_the_card(action: Action, events: Sequence[Event]) -> bool:
+    """Whether `action` keeps the tool, target and identity arguments of the latest proposal."""
+    proposed = next((e.actions for e in reversed(events) if isinstance(e, ActionsPrepared)), ())
+    card = next((p for p in proposed if p.call_id == action.call_id), None)
+    return (
+        card is not None
+        and card.tool == action.tool
+        and card.target_ref == action.target_ref
+        and card.target_version == action.target_version
+        and all(card.args.get(name) == action.args.get(name) for name in IDENTITY_ARGS)
+    )
 
 
 def _steps(events: Sequence[Event]) -> list[Step]:

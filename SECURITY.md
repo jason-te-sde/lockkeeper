@@ -10,7 +10,7 @@ Please report a vulnerability privately through GitHub: on the repository page, 
 
 Include the version, what you expected, what happened and a way to reproduce it. A failing case for the safety gate (`tests/safety`) is ideal.
 
-You can expect an acknowledgement within a week. This is a small project maintained by one person, so fix times vary with severity.
+I aim to acknowledge reports within a week. This is a small project maintained by one person, so fix times vary with severity.
 
 ## Scope
 

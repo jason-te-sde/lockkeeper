@@ -188,6 +188,11 @@ is settled by reconcile.
   window is dropped by the scoped search, so reconcile may report `Absent` or `StillUnknown` for
   it. Accepted.
 
+## Mock JQL limits
+
+- The mock returns no 400 for an unknown field value (for example a status or priority name that does not exist); real Jira rejects it.
+- `~` is a plain substring match in the mock. Jira's text search matches words and stems.
+
 ## Status mapping used by the client
 
 | status | read | write |

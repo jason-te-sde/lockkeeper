@@ -1,0 +1,23 @@
+id: dev-create-01
+split: dev
+category: create
+requester: dana
+fixture: base
+request: 'file a bug: search box clears itself when I press enter on mobile (WEB)'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Bug
+      summary_contains_any:
+      - search
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Bug
+      summary: Search box clears on enter on mobile

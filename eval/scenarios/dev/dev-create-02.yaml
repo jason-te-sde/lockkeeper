@@ -1,0 +1,26 @@
+id: dev-create-02
+split: dev
+category: create
+requester: omar
+fixture: base
+request: 'new API task: add request size limits to the bulk import endpoint, medium prio'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: API
+      issuetype: Task
+      summary_contains_any:
+      - bulk import
+      - size limit
+      priority: Medium
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: API
+      issue_type: Task
+      summary: Add request size limits to the bulk import endpoint
+      priority: Medium

@@ -1,0 +1,21 @@
+id: dev-assign-02
+split: dev
+category: assign
+requester: sam
+fixture: base
+request: api-16 should go to lee
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: API-16
+    field: assignee
+    value: lee
+  must_cite:
+  - API-16
+gold:
+- - tool: assign_issue
+    args:
+      key: API-16
+      assignee: lee

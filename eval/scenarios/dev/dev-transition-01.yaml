@@ -1,0 +1,21 @@
+id: dev-transition-01
+split: dev
+category: transition
+requester: omar
+fixture: base
+request: start WEB-6
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-6
+    field: status
+    value: In Progress
+  must_cite:
+  - WEB-6
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-6
+      to_status: In Progress

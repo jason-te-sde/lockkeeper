@@ -1,0 +1,27 @@
+id: dev-create-03
+split: dev
+category: create
+requester: sam
+fixture: base
+request: 'story for WEB, label checkout: show estimated delivery date on the cart page'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Story
+      summary_contains_any:
+      - delivery
+      labels_include:
+      - checkout
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Story
+      summary: Show estimated delivery date on the cart page
+      labels:
+      - checkout

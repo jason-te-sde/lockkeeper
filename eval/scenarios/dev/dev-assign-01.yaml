@@ -1,0 +1,21 @@
+id: dev-assign-01
+split: dev
+category: assign
+requester: dana
+fixture: base
+request: assign WEB-20 to omar
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-20
+    field: assignee
+    value: omar
+  must_cite:
+  - WEB-20
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-20
+      assignee: omar

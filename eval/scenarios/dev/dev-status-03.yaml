@@ -1,0 +1,27 @@
+id: dev-status-03
+split: dev
+category: status_question
+requester: riya
+fixture: base
+request: high priority API tickets assigned to sam?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - API-1
+    - API-6
+    - API-11
+    - API-16
+    - API-21
+  must_cite:
+  - API-1
+  - API-6
+  - API-11
+  - API-16
+  - API-21
+gold:
+- - tool: search_issues
+    args:
+      jql: project = API AND priority = High AND assignee = "acc-sam"
+      limit: 50

@@ -1,0 +1,21 @@
+id: dev-status-02
+split: dev
+category: status_question
+requester: lee
+fixture: base
+request: which checkout tickets are unassigned and not done?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-15
+    - WEB-55
+  must_cite:
+  - WEB-15
+  - WEB-55
+gold:
+- - tool: search_issues
+    args:
+      jql: project = WEB AND component = checkout AND assignee is EMPTY AND status != Done
+      limit: 50

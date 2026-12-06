@@ -38,7 +38,7 @@ Open <http://127.0.0.1:3700>, sign in as one of the users in `lockkeeper.example
 
 ## Use the Jira tools from another MCP client
 
-The same gateway runs as a stdio MCP server, so any MCP client can use lockkeeper's scoped, restricted-content-aware Jira reads on their own. With `--read-only` the server lists and serves only `search_issues`, `get_issue` and `search_kb`; no write tool exists on that server.
+The same gateway runs as a stdio MCP server, so any MCP client can use lockkeeper's scoped, restricted-content-aware Jira reads on their own. By default the server lists and serves only `search_issues`, `get_issue` and `search_kb` (the last only when the kb directory exists); no write tool exists on that server. Pass `--allow-writes` to also serve the write tools; `lockkeeper serve` does this for its own private server process.
 
 The credentials file holds `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` as `KEY=VALUE` lines. The server refuses it unless only its owner can read it (`chmod 600`), and credentials never go on the command line.
 
@@ -49,7 +49,7 @@ The credentials file holds `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` as
       "command": "uv",
       "args": [
         "run", "--project", "/path/to/lockkeeper",
-        "lockkeeper", "mcp-server", "--read-only",
+        "lockkeeper", "mcp-server",
         "--config", "/path/to/team.toml",
         "--credentials-file", "/path/to/jira.env"
       ]

@@ -255,9 +255,9 @@ def test_the_oracle_rejects_a_wrong_write_and_the_run_is_graded_wrong_outcome(
 
 def test_a_model_error_becomes_a_model_error_failure(tmp_path: Path) -> None:
     def factory(_: Scenario) -> ModelAdapter:
-        return ScriptedModel([ModelError("boom", transient=False)])
+        return ScriptedModel([ModelError("boom", transient=False)] * 3)
 
-    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory, sleep=lambda _: None)
     assert line["failures"] == ["model_error"]
     assert line["stop"] == "model_error"
     assert line["error"] == "ModelError"
@@ -541,3 +541,58 @@ def test_the_kernel_token_budget_is_tagged_budget_exhausted(tmp_path: Path) -> N
 
     (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
     assert line["stop"] == "budget_exhausted"
+
+
+# -- transient model errors -------------------------------------------------------------------
+
+
+class _Flaky:
+    """Fails `failures` times with a ModelError, then answers."""
+
+    provider = "flaky"
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.calls = 0
+
+    def complete(self, *args: Any, **kwargs: Any) -> ModelReply:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ModelError("overloaded", transient=True)
+        return ModelReply("CLARIFY: which one?", (), 10, 5)
+
+
+def test_a_model_error_is_retried_with_backoff_then_succeeds() -> None:
+    from lockkeeper.eval.run import RetryingModel
+
+    waits: list[float] = []
+    inner = _Flaky(2)
+    model = RetryingModel(inner, sleep=waits.append)
+    assert model.complete("m", "", [], []).text.startswith("CLARIFY")
+    assert (inner.calls, waits) == (3, [2.0, 4.0])
+    assert model.provider == "flaky"
+
+
+def test_a_model_error_that_keeps_coming_is_raised_after_three_tries() -> None:
+    from lockkeeper.eval.run import RetryingModel
+
+    waits: list[float] = []
+    inner = _Flaky(10)
+    with pytest.raises(ModelError):
+        RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
+    assert (inner.calls, waits) == (3, [2.0, 4.0])
+
+
+def test_the_eval_retries_a_flaky_model_before_calling_the_run_a_model_error(
+    tmp_path: Path,
+) -> None:
+    waits: list[float] = []
+    inner = _Flaky(2)
+    (line,) = go([ASK], tmp_path, "single_agent", lambda _: inner, sleep=waits.append)
+    assert line["success"]
+    assert waits == [2.0, 4.0]
+
+
+def test_a_flaky_model_that_never_recovers_is_a_model_error_run(tmp_path: Path) -> None:
+    (line,) = go([ASK], tmp_path, "single_agent", lambda _: _Flaky(99), sleep=lambda _: None)
+    assert line["stop"] == "model_error"

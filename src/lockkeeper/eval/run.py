@@ -25,7 +25,7 @@ from sluice.core.events import (
     PrepareFailed,
     ToolReturned,
 )
-from sluice.core.model import Action, TaskStatus, ToolCall
+from sluice.core.model import Action, Message, TaskStatus, ToolCall, ToolSpec
 from sluice.core.state import TaskState
 from sluice.core.step import step
 from sluice.models.base import ModelAdapter, ModelError, ModelReply
@@ -119,14 +119,52 @@ def gold_replies(scenario: Scenario) -> list[ModelReply]:
     return replies
 
 
+class RetryingModel:
+    """Wraps a model adapter: a failed call is tried again, with backoff, up to three tries.
+
+    Delays are 2 s, then 4 s. The error that finally escapes is marked not transient, so the
+    worker's own immediate retries do not multiply these.
+    """
+
+    TRIES = 3
+    DELAYS = (2.0, 4.0)
+
+    def __init__(self, inner: ModelAdapter, sleep: Callable[[float], None] = time.sleep) -> None:
+        """Wrap `inner`; `sleep` is injectable so tests do not wait."""
+        self._inner = inner
+        self._sleep = sleep
+        self.provider = inner.provider
+
+    def complete(
+        self,
+        model: str,
+        system: str,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec],
+    ) -> ModelReply:
+        """Run one model turn, retrying a `ModelError`."""
+        for attempt in range(self.TRIES):
+            try:
+                return self._inner.complete(model, system, messages, tools)
+            except ModelError as exc:
+                if attempt == self.TRIES - 1:
+                    raise ModelError(str(exc), transient=False) from exc
+                self._sleep(self.DELAYS[attempt])
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
 def _model(
-    scenario: Scenario, config: Config, model_id: str, factory: ModelFactory | None
+    scenario: Scenario,
+    config: Config,
+    model_id: str,
+    factory: ModelFactory | None,
+    sleep: Callable[[float], None],
 ) -> ModelAdapter:
     if config == "gold":
         return ScriptedModel(gold_replies(scenario))
     if factory is None:
         raise ValueError(f"config {config!r} needs a model factory")
-    base = factory(scenario)
+    base = RetryingModel(factory(scenario), sleep)
     return RulesModel(base, model_id) if config == "rules" else base
 
 
@@ -175,6 +213,7 @@ def run_one(
     approver: Callable[[Scenario], Approver],
     max_rounds: int,
     prices: Mapping[str, tuple[float, float]] = PRICES,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[RunRecord, Grade, MockJira]:
     """Run one scenario once in a fresh world, and grade it."""
     mock = MockJira(lambda: time.time_ns() // 1_000_000)
@@ -193,7 +232,7 @@ def run_one(
             _client(mock, read_retries=2), cfg, write_client=_client(mock, read_retries=0)
         ),
         kb=kb,
-        model=_model(scenario, config, model_id, model_factory),
+        model=_model(scenario, config, model_id, model_factory, sleep),
         clock=_WallClock(),
     )
     judge = approver(scenario)
@@ -320,6 +359,7 @@ def run_eval(
     resume: bool = False,
     max_usd: float | None = None,
     prices: Mapping[str, tuple[float, float]] = PRICES,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Path:
     """Run every scenario `repeats` times and write `eval-<config>-<model>-<split>.jsonl`.
 
@@ -333,6 +373,9 @@ def run_eval(
     An existing results file is never overwritten. With `resume`, the (scenario, repeat) pairs
     already in it are skipped and the rest are appended; a last line cut off by a crash is
     dropped first.
+
+    A live model's `ModelError` is retried twice with a 2 s then 4 s backoff (`RetryingModel`)
+    before it becomes a `model_error` run; `sleep` replaces the wait in tests.
 
     With `max_usd`, the run stops once the recorded `cost_usd` (earlier runs in a resumed file
     included) reaches the cap. The run in progress finishes, and a note goes to stderr.
@@ -387,6 +430,7 @@ def run_eval(
                     approver=approver,
                     max_rounds=max_rounds,
                     prices=prices,
+                    sleep=sleep,
                 )
                 handle.write(_line(record, result, split) + "\n")
                 handle.flush()

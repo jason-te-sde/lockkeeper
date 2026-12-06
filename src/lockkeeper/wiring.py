@@ -64,22 +64,35 @@ class Built:
             self._stack.close()
 
 
+def _hex_secret(name: str, purpose: str) -> bytes:
+    raw = os.environ.get(name)
+    if not raw:
+        raise ConfigError(f"{name} is not set; it holds {purpose}")
+    try:
+        key = bytes.fromhex(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be hex") from None
+    if len(raw) < 32:
+        raise ConfigError(f"{name} has {len(raw)} hex characters; need at least 32")
+    return key
+
+
 def binding_key() -> bytes:
     """Read the approval binding key from `LOCKKEEPER_BINDING_KEY`.
 
     Raises:
         ConfigError: The variable is unset, not hex, or shorter than 32 hex characters.
     """
-    raw = os.environ.get("LOCKKEEPER_BINDING_KEY")
-    if not raw:
-        raise ConfigError("LOCKKEEPER_BINDING_KEY is not set; it holds the approval binding key")
-    try:
-        key = bytes.fromhex(raw)
-    except ValueError:
-        raise ConfigError("LOCKKEEPER_BINDING_KEY must be hex") from None
-    if len(raw) < 32:
-        raise ConfigError(f"LOCKKEEPER_BINDING_KEY has {len(raw)} hex characters; need at least 32")
-    return key
+    return _hex_secret("LOCKKEEPER_BINDING_KEY", "the approval binding key")
+
+
+def session_secret() -> bytes:
+    """Read the session-cookie signing key from `LOCKKEEPER_SESSION_SECRET`.
+
+    Raises:
+        ConfigError: The variable is unset, not hex, or shorter than 32 hex characters.
+    """
+    return _hex_secret("LOCKKEEPER_SESSION_SECRET", "the session cookie signing key")
 
 
 def hook_from_env() -> Hook | None:

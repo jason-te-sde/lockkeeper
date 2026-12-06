@@ -31,6 +31,32 @@ def test_serve_without_a_binding_key_exits_two(
     assert "LOCKKEEPER_BINDING_KEY is not set" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [(None, "is not set"), ("ab" * 8, "need at least 32"), ("zz" * 16, "must be hex")],
+)
+def test_serve_without_a_usable_session_secret_exits_two(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    value: str | None,
+    reason: str,
+) -> None:
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    if value is None:
+        monkeypatch.delenv("LOCKKEEPER_SESSION_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", value)
+    assert cli.main(["serve", "--config", str(EXAMPLE_CONFIG)]) == 2
+    err = capsys.readouterr().err
+    assert "LOCKKEEPER_SESSION_SECRET" in err
+    assert reason in err
+
+
+def test_the_session_secret_is_read_as_hex(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", "ab" * 16)
+    assert wiring.session_secret() == bytes.fromhex("ab" * 16)
+
+
 def test_serve_without_a_config_exits_two(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -77,6 +103,7 @@ def test_the_placeholder_app_answers_404() -> None:
 
 def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **values: str) -> None:
     monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", KEY)
     monkeypatch.delenv("LOCKKEEPER_JIRA_ENV_FILE", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     for name in mcp_server.CREDENTIAL_KEYS:

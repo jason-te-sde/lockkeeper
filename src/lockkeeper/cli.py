@@ -24,7 +24,14 @@ from starlette.routing import Route
 from lockkeeper import mcp_server
 from lockkeeper.agent.models import DemoModel
 from lockkeeper.config import ConfigError
-from lockkeeper.wiring import MOCK_PORT, Built, binding_key, build_service, hook_from_env
+from lockkeeper.wiring import (
+    MOCK_PORT,
+    Built,
+    binding_key,
+    build_service,
+    hook_from_env,
+    session_secret,
+)
 
 DEFAULT_PORT = 8700
 START_TIMEOUT_S = 15.0
@@ -62,7 +69,7 @@ def _placeholder_app() -> Starlette:
     return Starlette(routes=[Route("/{path:path}", not_found)])
 
 
-def create_http_app(built: Built) -> Any:
+def create_http_app(built: Built, secret: bytes) -> Any:
     """Return the ASGI app: the API when `lockkeeper.api.app` exists, else a 404 placeholder."""
     try:
         found = util.find_spec("lockkeeper.api.app")
@@ -71,7 +78,7 @@ def create_http_app(built: Built) -> Any:
     if found is None:
         return _placeholder_app()
     module = __import__("lockkeeper.api.app", fromlist=["create_app"])
-    return module.create_app(built.service, built.cfg)
+    return module.create_app(built.service, built.runner, session_secret=secret, cfg=built.cfg)
 
 
 def _serve(ns: argparse.Namespace) -> int:
@@ -98,6 +105,7 @@ def _serve(ns: argparse.Namespace) -> int:
     try:
         try:
             binding_key()
+            secret = session_secret()
             built = build_service(
                 config,
                 dsn=dsn,
@@ -113,7 +121,7 @@ def _serve(ns: argparse.Namespace) -> int:
             return 0
         if dsn is None:
             sys.stderr.write(NO_PERSISTENCE + "\n")
-        return _run_server(built, ns, servers, stopping)
+        return _run_server(built, secret, ns, servers, stopping)
     finally:
         if built is not None:
             built.close()
@@ -122,10 +130,16 @@ def _serve(ns: argparse.Namespace) -> int:
 
 
 def _run_server(
-    built: Built, ns: argparse.Namespace, servers: list[uvicorn.Server], stopping: threading.Event
+    built: Built,
+    secret: bytes,
+    ns: argparse.Namespace,
+    servers: list[uvicorn.Server],
+    stopping: threading.Event,
 ) -> int:
     server = uvicorn.Server(
-        uvicorn.Config(create_http_app(built), host=ns.host, port=ns.port, log_level="warning")
+        uvicorn.Config(
+            create_http_app(built, secret), host=ns.host, port=ns.port, log_level="warning"
+        )
     )
     servers.append(server)
     if stopping.is_set():

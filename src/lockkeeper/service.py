@@ -631,6 +631,33 @@ class Lockkeeper:
             raise ValueError(f"score must be from 1 to 5, got {score}")
         self._meta.set_feedback(task_id, user, score, correction, self._now())
 
+    def recent(self, user: str, limit: int = 50) -> list[TaskSummary]:
+        """List the newest tasks `user` requested."""
+        out: list[TaskSummary] = []
+        for meta in self._meta.tasks(limit):
+            if meta.requester != user:
+                continue
+            try:
+                _, events, state = self._load(meta.task_id)
+            except NotFound:
+                continue
+            plan = list(state.plan)
+            out.append(
+                TaskSummary(
+                    task_id=meta.task_id,
+                    requester=meta.requester,
+                    request=meta.request,
+                    lifecycle=lifecycle(
+                        state, events, self._meta.feedback(meta.task_id) is not None
+                    ),
+                    created_at=meta.created_at,
+                    plan_hash=state.plan_hash if plan else None,
+                    actions=len(plan),
+                    policy=required_policy(plan, self._cfg).value if plan else None,
+                )
+            )
+        return out
+
     def inbox(self, user: str) -> list[TaskSummary]:
         """List tasks waiting for a decision that `user` may make."""
         out: list[TaskSummary] = []

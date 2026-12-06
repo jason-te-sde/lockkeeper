@@ -73,6 +73,7 @@ def test_serve_starts_with_a_placeholder_app_and_stops_cleanly(tmp_path: Path) -
     env = {
         **os.environ,
         "LOCKKEEPER_BINDING_KEY": KEY,
+        "LOCKKEEPER_SESSION_SECRET": KEY,
         "TMPDIR": str(tmp_path),
     }
     env.pop("LOCKKEEPER_DSN", None)

@@ -1,0 +1,651 @@
+"""The lockkeeper service: tasks, approvals and views on top of the sluice runtime."""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import uuid
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import ValidationError
+from sluice.approvals.decide import ApprovalMismatch, decide
+from sluice.approvals.records import ApprovalRegistry
+from sluice.core.config import KernelConfig
+from sluice.core.effects import Finish, Notify, RequestApproval
+from sluice.core.events import (
+    ActionCommitted,
+    ActionDispatched,
+    ActionOutcomeUnknown,
+    ActionRejected,
+    ActionsPrepared,
+    ActionStale,
+    ApprovalDecided,
+    Cancelled,
+    EffectDone,
+    Event,
+    ModelFailed,
+    ModelReplied,
+    PrepareFailed,
+    ReconcileResolved,
+    Submitted,
+)
+from sluice.core.model import TERMINAL, Action, ActionState, Decision, Outcome, TaskStatus
+from sluice.core.state import TaskState
+from sluice.core.step import fold
+from sluice.models.base import ModelAdapter
+from sluice.store.base import DuplicateEvent, EventStore, TaskNotFound, VersionConflict
+from sluice.tools import PrepareError, ToolRegistry
+from sluice.worker.ports import Clock, Hook
+from sluice.worker.pump import Worker
+
+from lockkeeper.agent.prompt import system_prompt
+from lockkeeper.config import LockkeeperConfig
+from lockkeeper.diff import FieldDiff, action_diff
+from lockkeeper.jira.client import InvalidIssueKey, JiraError
+from lockkeeper.jira.gateway import JiraGateway, RestrictedError
+from lockkeeper.jira.model import JSON, Issue
+from lockkeeper.kb import KnowledgeBase
+from lockkeeper.lifecycle import lifecycle
+from lockkeeper.meta import Feedback, MetaStore, TaskMeta
+from lockkeeper.policy import (
+    authorizer,
+    eligible_approvers,
+    may_approve,
+    projects_of,
+    required_policy,
+)
+from lockkeeper.tools.registry import build_registry
+from lockkeeper.tools.writes import WRITE_SPECS
+
+type OutcomeKind = Literal["write", "answer", "clarify", "refuse", "unsupported", "none"]
+
+LEASE_TTL_MS = 30_000
+IDENTITY_ARGS = ("key", "from_key", "project")
+PREFIXES: dict[str, OutcomeKind] = {
+    "CLARIFY:": "clarify",
+    "REFUSE:": "refuse",
+    "UNSUPPORTED:": "unsupported",
+}
+REDACTED = "[restricted issue]"
+CANCEL_ATTEMPTS = 5
+
+
+class NotAllowed(Exception):  # noqa: N818 - name fixed by the interface
+    """The user may not do this, or the request no longer matches the task."""
+
+
+class InvalidEdit(NotAllowed):
+    """An edited plan breaks a rule."""
+
+
+class NotFound(Exception):  # noqa: N818 - name fixed by the interface
+    """No such task."""
+
+
+@dataclass(frozen=True)
+class Step:
+    """One line of the task's activity."""
+
+    at: int
+    kind: str
+    text: str
+
+
+@dataclass(frozen=True)
+class TimelineEntry:
+    """A moment in the task's lifecycle."""
+
+    at: int
+    label: str
+
+
+@dataclass(frozen=True)
+class ActionView:
+    """One proposed write as the approval card shows it."""
+
+    index: int
+    tool: str
+    target_ref: str | None
+    target_version: str | None
+    current_version: str | None
+    stale: bool
+    args: dict[str, JSON]
+    diff: list[FieldDiff]
+    state: str
+
+
+@dataclass(frozen=True)
+class TaskSummary:
+    """A task in a list."""
+
+    task_id: str
+    requester: str
+    request: str
+    lifecycle: str
+    created_at: int
+    plan_hash: str | None
+    actions: int
+    policy: str | None
+
+
+@dataclass(frozen=True)
+class TaskView:
+    """Everything the UI shows about one task, for one viewer."""
+
+    task_id: str
+    requester: str
+    request: str
+    lifecycle: str
+    status: str
+    steps: list[Step]
+    answer: str | None
+    outcome_kind: OutcomeKind
+    plan: list[ActionView]
+    plan_hash: str | None
+    policy: str | None
+    eligible: list[str]
+    can_approve: bool
+    can_edit: bool
+    timeline: list[TimelineEntry]
+    feedback: Feedback | None = None
+    created_at: int = field(default=0, compare=False)
+
+
+class _Sinks:
+    """Writes what the worker delivers into the metadata store."""
+
+    def __init__(self, meta: MetaStore, clock: Clock) -> None:
+        self._meta = meta
+        self._clock = clock
+
+    def request(self, task_id: str, effect: RequestApproval) -> None:
+        self._meta.open_request(task_id, effect.effect_id, effect.plan_hash, self._clock.now_ms())
+
+    def notify(self, task_id: str, effect: Notify | Finish) -> None:
+        now = self._clock.now_ms()
+        if isinstance(effect, Finish):
+            self._meta.add_notification(effect.effect_id, task_id, "finish", effect.summary, now)
+        else:
+            self._meta.add_notification(effect.effect_id, task_id, effect.kind, effect.text, now)
+
+
+class Lockkeeper:
+    """Submit, run, view, decide, cancel and rate tasks."""
+
+    def __init__(
+        self,
+        *,
+        cfg: LockkeeperConfig,
+        kernel: KernelConfig,
+        store: EventStore,
+        approvals: ApprovalRegistry,
+        meta: MetaStore,
+        gateway: JiraGateway,
+        kb: KnowledgeBase,
+        model: ModelAdapter,
+        clock: Clock,
+        tools: Callable[[], AbstractContextManager[ToolRegistry]] | None = None,
+        on_runnable: Callable[[str], None] | None = None,
+        hook: Hook | None = None,
+    ) -> None:
+        """Wire the service to its stores, Jira, the model and the runtime."""
+        self._cfg = cfg
+        self._kernel = kernel
+        self._store = store
+        self._approvals = approvals
+        self._meta = meta
+        self._gateway = gateway
+        self._kb = kb
+        self._model = model
+        self._clock = clock
+        self._tools = tools
+        self._on_runnable = on_runnable
+        self._hook = hook
+        self._specs = {spec.name: spec for spec in WRITE_SPECS}
+
+    # -- helpers -----------------------------------------------------------------------------
+
+    def _now(self) -> int:
+        return self._clock.now_ms()
+
+    def _meta_of(self, task_id: str) -> TaskMeta:
+        found = self._meta.task(task_id)
+        if found is None:
+            raise NotFound(f"no task {task_id!r}")
+        return found
+
+    def _load(self, task_id: str) -> tuple[TaskMeta, list[Event], TaskState]:
+        meta = self._meta_of(task_id)
+        try:
+            stored = self._store.read(task_id)
+        except TaskNotFound:
+            raise NotFound(f"no task {task_id!r}") from None
+        events = [se.event for se in stored]
+        return meta, events, fold(task_id, events, self._kernel)
+
+    def _runnable(self, task_id: str) -> None:
+        if self._on_runnable is not None:
+            self._on_runnable(task_id)
+
+    # -- submit and run ----------------------------------------------------------------------
+
+    def submit(self, requester: str, request: str) -> str:
+        """Record a new task for a configured user and announce it as runnable.
+
+        Raises:
+            NotAllowed: The requester is not a configured user.
+        """
+        if requester not in self._cfg.users:
+            raise NotAllowed(f"{requester!r} is not a configured user")
+        task_id = "lk-" + uuid.uuid4().hex[:16]
+        now = self._now()
+        today = datetime.fromtimestamp(now / 1000, UTC).date().isoformat()
+        specs = build_registry(self._gateway, self._kb).specs()
+        self._meta.add_task(TaskMeta(task_id, requester, request, now))
+        self._store.create_task(
+            Submitted(
+                f"{task_id}:submitted",
+                now,
+                task_id,
+                request,
+                self._cfg.model,
+                specs,
+                system_prompt(self._cfg, requester, today),
+            )
+        )
+        self._runnable(task_id)
+        return task_id
+
+    def run(self, task_id: str) -> TaskState:
+        """Run the task's effects until it waits for a human, a timer or is finished.
+
+        Raises:
+            NotFound: No such task.
+        """
+        meta = self._meta_of(task_id)
+        sinks = _Sinks(self._meta, self._clock)
+        with self._registry() as registry:
+            worker = Worker(
+                worker_id="lockkeeper",
+                store=self._store,
+                cfg=self._kernel,
+                model=self._model,
+                tools=registry,
+                approvals=self._approvals,
+                authorize=authorizer(meta.requester, self._cfg),
+                approval_sink=sinks,
+                notify_sink=sinks,
+                clock=self._clock,
+                lease_ttl_ms=LEASE_TTL_MS,
+                hook=self._hook,
+            )
+            state = worker.run(task_id)
+        if state.status is not TaskStatus.AWAITING_APPROVAL:
+            self._meta.close_requests(task_id, self._now())
+        return state
+
+    def _registry(self) -> AbstractContextManager[ToolRegistry]:
+        if self._tools is not None:
+            return self._tools()
+        return contextlib.nullcontext(build_registry(self._gateway, self._kb))
+
+    # -- view --------------------------------------------------------------------------------
+
+    def view(self, task_id: str, viewer: str) -> TaskView:
+        """Return the task as `viewer` should see it.
+
+        Raises:
+            NotFound: No such task.
+        """
+        meta, events, state = self._load(task_id)
+        feedback = self._meta.feedback(task_id)
+        name = lifecycle(state, events, feedback is not None)
+        plan = list(state.plan)
+        planned = any(isinstance(e, ActionsPrepared) for e in events)
+        stale_keys = {e.key for e in events if isinstance(e, ActionStale)}
+        views = [self._action_view(i, a, state, stale_keys) for i, a in enumerate(plan)]
+        waiting = state.status is TaskStatus.AWAITING_APPROVAL
+        approvable = waiting and may_approve(viewer, meta.requester, plan, self._cfg)
+        kind, answer = self._outcome(state, planned)
+        return TaskView(
+            task_id=task_id,
+            requester=meta.requester,
+            request=meta.request,
+            lifecycle=name,
+            status=state.status.value,
+            steps=_steps(events),
+            answer=answer,
+            outcome_kind=kind,
+            plan=views,
+            plan_hash=state.plan_hash if plan else None,
+            policy=required_policy(plan, self._cfg).value if plan else None,
+            eligible=eligible_approvers(meta.requester, plan, self._cfg) if plan else [],
+            can_approve=approvable,
+            can_edit=approvable,
+            timeline=_timeline(events, feedback, name == "notified"),
+            feedback=feedback,
+            created_at=meta.created_at,
+        )
+
+    def _outcome(self, state: TaskState, planned: bool) -> tuple[OutcomeKind, str | None]:
+        text: str | None = None
+        if state.status is TaskStatus.DONE:
+            text = self._redact(state.summary)
+        if planned:
+            return "write", text
+        if text is None:
+            return "none", None
+        for prefix, kind in PREFIXES.items():
+            if text.startswith(prefix):
+                return kind, text[len(prefix) :].strip()
+        return "answer", text
+
+    def _redact(self, text: str) -> str:
+        restricted = sorted(self._cfg.restricted_projects)
+        if not restricted:
+            return text
+        pattern = r"\b(?:" + "|".join(re.escape(p) for p in restricted) + r")-\d+\b"
+        return re.sub(pattern, REDACTED, text)
+
+    def _current(self, action: Action, state: ActionState) -> tuple[Issue | None, bool]:
+        """Read the target's current issue; the flag says it could not be read."""
+        ref = action.target_ref or ""
+        if not ref.startswith("issue:") or state not in (ActionState.PENDING, ActionState.VOID):
+            return None, False
+        try:
+            return self._gateway.get(ref.removeprefix("issue:")), False
+        except (RestrictedError, JiraError, InvalidIssueKey):
+            return None, True
+
+    def _action_view(
+        self, index: int, action: Action, state: TaskState, stale_keys: set[str]
+    ) -> ActionView:
+        st = state.action_states[index] if index < len(state.action_states) else ActionState.PENDING
+        key = state.action_keys[index] if index < len(state.action_keys) else None
+        current, unreadable = self._current(action, st)
+        if unreadable:
+            return ActionView(
+                index,
+                action.tool,
+                action.target_ref,
+                action.target_version,
+                None,
+                False,
+                action.args,
+                [FieldDiff("error", None, "the target cannot be read")],
+                st.value,
+            )
+        version = current.updated if current else None
+        changed = (
+            action.target_version is not None
+            and version is not None
+            and version != action.target_version
+        )
+        return ActionView(
+            index,
+            action.tool,
+            action.target_ref,
+            action.target_version,
+            version,
+            changed or (key in stale_keys),
+            action.args,
+            action_diff(action, current, self._cfg),
+            st.value,
+        )
+
+    # -- decide ------------------------------------------------------------------------------
+
+    def decide(
+        self,
+        task_id: str,
+        approver: str,
+        plan_hash: str,
+        decision: Decision,
+        reason: str = "",
+        modified: Sequence[Action] | None = None,
+    ) -> TaskView:
+        """Record an approval or a rejection.
+
+        Raises:
+            NotFound: No such task.
+            NotAllowed: The plan changed, the approver may not decide on it, or an edit breaks
+                a rule. Nothing is appended to the log in any of these cases.
+        """
+        meta, _, state = self._load(task_id)
+        if state.status is not TaskStatus.AWAITING_APPROVAL or plan_hash != state.plan_hash:
+            raise NotAllowed("plan changed; reload the card")
+        proposed = list(state.plan)
+        if not may_approve(approver, meta.requester, proposed, self._cfg):
+            raise NotAllowed(f"{approver!r} may not decide on this plan")
+        edited: list[Action] | None = None
+        if modified is not None:
+            if decision is not Decision.APPROVE:
+                raise InvalidEdit("only an approval can carry edits")
+            edited = self._checked_edit(proposed, modified)
+            if not may_approve(approver, meta.requester, edited, self._cfg):
+                needs = required_policy(edited, self._cfg).value
+                raise InvalidEdit(
+                    f"{approver!r} may not approve the edited plan, which needs {needs} approval"
+                )
+        try:
+            decide(
+                store=self._store,
+                registry=self._approvals,
+                cfg=self._kernel,
+                task_id=task_id,
+                plan_hash=plan_hash,
+                approver=approver,
+                decision=decision,
+                now_ms=self._now(),
+                reason=reason,
+                modified=edited,
+            )
+        except ApprovalMismatch:
+            raise NotAllowed("plan changed; reload the card") from None
+        self._meta.close_requests(task_id, self._now())
+        self._runnable(task_id)
+        return self.view(task_id, approver)
+
+    def _checked_edit(self, proposed: list[Action], modified: Sequence[Action]) -> list[Action]:
+        if len(modified) != len(proposed):
+            raise InvalidEdit(
+                f"the edit has {len(modified)} actions but the plan has {len(proposed)}"
+            )
+        out: list[Action] = []
+        for i, (old, new) in enumerate(zip(proposed, modified, strict=True)):
+            if new.tool != old.tool:
+                raise InvalidEdit(f"action {i} must stay {old.tool}, not {new.tool}")
+            for name in IDENTITY_ARGS:
+                if new.args.get(name) != old.args.get(name):
+                    raise InvalidEdit(f"action {i}: {name} cannot be changed by an edit")
+            spec = self._specs.get(old.tool)
+            if spec is None:
+                raise InvalidEdit(f"action {i}: {old.tool} cannot be edited")
+            try:
+                args: dict[str, JSON] = spec.args_model.model_validate(new.args).model_dump(
+                    mode="json", by_alias=True
+                )
+            except ValidationError as exc:
+                parts = [
+                    f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
+                    for err in exc.errors()
+                ]
+                raise InvalidEdit(
+                    f"action {i} ({old.tool}) is invalid: {'; '.join(parts)}"
+                ) from None
+            try:
+                spec.check(self._gateway, args)
+            except (PrepareError, RestrictedError, JiraError, InvalidIssueKey) as exc:
+                raise InvalidEdit(f"action {i} ({old.tool}) is refused: {exc}") from None
+            out.append(Action(old.call_id, old.tool, args, old.target_ref, old.target_version))
+        return out
+
+    # -- cancel, feedback, inbox -------------------------------------------------------------
+
+    def cancel(self, task_id: str, user: str, reason: str) -> None:
+        """Cancel a task that is not finished.
+
+        Raises:
+            NotFound: No such task.
+            NotAllowed: The user is neither the requester nor a lead of a touched project, or
+                the task has finished.
+        """
+        for _ in range(CANCEL_ATTEMPTS):
+            meta, _, state = self._load(task_id)
+            if user not in self._cfg.users:
+                raise NotAllowed(f"{user!r} is not a configured user")
+            if not (user == meta.requester or self._leads_touched(user, state)):
+                raise NotAllowed(f"{user!r} may not cancel this task")
+            if state.status in TERMINAL or state.cancelled:
+                raise NotAllowed("the task has already finished")
+            event = Cancelled(f"{task_id}:cancelled", self._now(), reason)
+            try:
+                self._store.append_external(task_id, event, expected_version=state.version)
+            except VersionConflict:
+                continue
+            except DuplicateEvent:
+                raise NotAllowed("the task has already been cancelled") from None
+            self._meta.close_requests(task_id, self._now())
+            self._runnable(task_id)
+            return
+        raise NotAllowed("the task kept changing; try again")
+
+    def _leads_touched(self, user: str, state: TaskState) -> bool:
+        for key in projects_of(state.plan):
+            project = self._cfg.project(key)
+            if project is not None and user in project.leads:
+                return True
+        return False
+
+    def feedback(self, task_id: str, user: str, score: int, correction: str) -> None:
+        """Store the requester's rating of a finished task, replacing an earlier one.
+
+        Raises:
+            NotFound: No such task.
+            NotAllowed: The user is not the requester, or the task has not finished.
+            ValueError: The score is not from 1 to 5.
+        """
+        meta, _, state = self._load(task_id)
+        if user != meta.requester:
+            raise NotAllowed("only the requester can give feedback")
+        if state.status not in TERMINAL:
+            raise NotAllowed("the task has not finished")
+        if not 1 <= score <= 5:
+            raise ValueError(f"score must be from 1 to 5, got {score}")
+        self._meta.set_feedback(task_id, user, score, correction, self._now())
+
+    def inbox(self, user: str) -> list[TaskSummary]:
+        """List tasks waiting for a decision that `user` may make."""
+        out: list[TaskSummary] = []
+        seen: set[str] = set()
+        for task_id, plan_hash in self._meta.pending_requests():
+            if task_id in seen:
+                continue
+            try:
+                meta, events, state = self._load(task_id)
+            except NotFound:
+                continue
+            plan = list(state.plan)
+            if state.status is not TaskStatus.AWAITING_APPROVAL or state.plan_hash != plan_hash:
+                continue
+            if not may_approve(user, meta.requester, plan, self._cfg):
+                continue
+            seen.add(task_id)
+            out.append(
+                TaskSummary(
+                    task_id=task_id,
+                    requester=meta.requester,
+                    request=meta.request,
+                    lifecycle=lifecycle(state, events, False),
+                    created_at=meta.created_at,
+                    plan_hash=plan_hash,
+                    actions=len(plan),
+                    policy=required_policy(plan, self._cfg).value if plan else None,
+                )
+            )
+        return out
+
+
+def _steps(events: Sequence[Event]) -> list[Step]:
+    out: list[Step] = []
+    for event in events:
+        match event:
+            case Submitted():
+                out.append(Step(event.at, "submitted", "request received"))
+            case ModelReplied():
+                names = ", ".join(c.tool for c in event.tool_calls)
+                out.append(Step(event.at, "model", f"called {names}" if names else "answered"))
+            case ModelFailed():
+                out.append(Step(event.at, "error", "the model call failed"))
+            case ActionsPrepared():
+                out.append(Step(event.at, "proposal", f"proposed {len(event.actions)} change(s)"))
+            case PrepareFailed():
+                out.append(Step(event.at, "error", "a proposed change could not be prepared"))
+            case ApprovalDecided():
+                verb = "approved with edits" if event.modified is not None else event.decision.value
+                out.append(Step(event.at, "decision", f"{verb} by {event.approver}"))
+            case ActionDispatched():
+                out.append(Step(event.at, "write", "write sent to Jira"))
+            case ActionCommitted():
+                out.append(Step(event.at, "write", f"committed: {event.result}"))
+            case ActionRejected():
+                out.append(Step(event.at, "error", "Jira refused a write"))
+            case ActionStale():
+                out.append(Step(event.at, "stale", "the target changed; nothing was written"))
+            case ActionOutcomeUnknown():
+                out.append(Step(event.at, "write", "no answer from Jira; checking"))
+            case ReconcileResolved():
+                out.append(Step(event.at, "reconcile", f"check result: {event.outcome.value}"))
+            case Cancelled():
+                out.append(Step(event.at, "cancel", f"cancelled: {event.reason}"))
+            case _:
+                continue
+    return out
+
+
+def _timeline(
+    events: Sequence[Event], feedback: Feedback | None, notified: bool
+) -> list[TimelineEntry]:
+    labels: list[TimelineEntry] = []
+
+    def add(at: int, label: str) -> None:
+        if not labels or labels[-1].label != label:
+            labels.append(TimelineEntry(at, label))
+
+    last_ack = 0
+    for event in events:
+        match event:
+            case Submitted():
+                add(event.at, "received")
+            case ActionsPrepared():
+                add(event.at, "proposed")
+                add(event.at, "awaiting_approval")
+            case ApprovalDecided():
+                if event.decision is Decision.REJECT:
+                    add(event.at, "rejected")
+                else:
+                    add(event.at, "edited" if event.modified is not None else "approved")
+            case ActionDispatched():
+                add(event.at, "committing")
+            case ActionCommitted():
+                add(event.at, "committed")
+            case ActionOutcomeUnknown():
+                add(event.at, "outcome_unknown")
+            case ReconcileResolved():
+                if event.outcome is Outcome.STILL_UNKNOWN:
+                    add(event.at, "reconciling")
+            case Cancelled():
+                add(event.at, "cancelled")
+            case EffectDone():
+                last_ack = event.at
+            case _:
+                continue
+    if notified:
+        add(last_ack, "notified")
+    if feedback is not None:
+        add(feedback.at, "feedback_collected")
+    return labels

@@ -73,8 +73,13 @@ requester; a write scenario that needs one therefore has a requester who is not 
 ## Splits
 
 The dev split is used for every prompt and keyword change. The test split is reported, and is
-not looked at while tuning.
+not looked at while tuning, with one disclosed exception: the bulk-change and unknown-user rules
+in the system prompt (commit 5086022) were written after reading the test split, before any
+measurement ran. The scenarios they cover are in both splits, so the test split is not blind to
+those two rules.
 
 ## Provenance
 
 The scenarios are synthetic. They were drafted for this repository against the base fixture, not collected from users, and no one independent of the project reviewed them. The test split was committed on its own before any measurement ran on it (`git log -- eval/scenarios/test`).
+
+The issue pair WEB-9 and WEB-10 is the fixture's duplicate pair, and a duplicate scenario in each split uses it (in the dev split the direction is reversed). A prompt tuned on the dev scenario sees the same pair in the test split.

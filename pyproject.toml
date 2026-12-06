@@ -47,11 +47,11 @@ convention = "google"
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
-mypy_path = "src"
+mypy_path = "src:tests/unit"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "tests/unit"]
 markers = [
     "integration: needs LOCKKEEPER_TEST_DSN, skips itself without it",
     "live: real model API, skips without DO_MODEL_ACCESS_KEY",

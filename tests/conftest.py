@@ -14,6 +14,7 @@ from lockkeeper.jira.gateway import JiraGateway
 from lockkeeper.meta import migrate_meta
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.fixtures import load_fixture
+from mcp_support import serve as serve
 
 BASE_FIXTURE = Path(__file__).resolve().parents[1] / "eval" / "fixtures" / "base.yaml"
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[1] / "lockkeeper.example.toml"

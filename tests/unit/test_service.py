@@ -3,98 +3,23 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import ours, todo_key
-from sluice.approvals.records import MemoryApprovals
-from sluice.core.config import KernelConfig
-from sluice.core.events import ApprovalDecided
-from sluice.core.model import Action, Decision, ToolCall
+from helpers import Rig, call, ours, reply, todo_key
+from sluice.core.model import Action, Decision
 from sluice.models.base import ModelReply
 from sluice.models.openai_compat import OpenAICompatAdapter
 from sluice.models.scripted import ScriptedModel
-from sluice.store.memory import MemoryStore
 
 from conftest import Clock
 from lockkeeper.agent.models import build_model
 from lockkeeper.agent.prompt import system_prompt
 from lockkeeper.config import ConfigError, LockkeeperConfig
 from lockkeeper.jira.client import JiraClient
-from lockkeeper.jira.gateway import JiraGateway
-from lockkeeper.kb import KnowledgeBase
-from lockkeeper.meta import MemoryMeta
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.faults import Fault
-from lockkeeper.service import Lockkeeper, NotAllowed, NotFound
-
-KB_DIR = Path(__file__).resolve().parents[2] / "kb"
-KERNEL = KernelConfig(binding_key=b"k" * 32, execute_timeout_ms=20_000)
-
-
-class Now:
-    def __init__(self, clock: Clock) -> None:
-        self._clock = clock
-
-    def now_ms(self) -> int:
-        return self._clock()
-
-
-def call(call_id: str, tool: str, **args: Any) -> ToolCall:
-    return ToolCall(call_id, tool, args)
-
-
-def reply(*calls: ToolCall, text: str = "") -> ModelReply:
-    return ModelReply(text, calls, 10, 5)
-
-
-class Rig:
-    def __init__(
-        self,
-        mock: MockJira,
-        make_client: Callable[[MockJira], JiraClient],
-        cfg: LockkeeperConfig,
-        clock: Clock,
-        replies: list[ModelReply],
-        hook: Callable[[str, Any], None] | None = None,
-    ) -> None:
-        self.mock = mock
-        self.clock = clock
-        self.store = MemoryStore()
-        self.approvals = MemoryApprovals()
-        self.meta = MemoryMeta()
-        self.model = ScriptedModel(replies)
-        self.runnable: list[str] = []
-        self.gateway = JiraGateway(make_client(mock), cfg, write_client=make_client(mock))
-        self.hook = hook
-        self.lk = self.service(cfg)
-
-    def service(self, cfg: LockkeeperConfig) -> Lockkeeper:
-        """A service over the same store, meta, approvals and gateway, under another config."""
-        return Lockkeeper(
-            cfg=cfg,
-            kernel=KERNEL,
-            store=self.store,
-            approvals=self.approvals,
-            meta=self.meta,
-            gateway=self.gateway,
-            kb=KnowledgeBase.load(KB_DIR),
-            model=self.model,
-            clock=Now(self.clock),
-            on_runnable=self.runnable.append,
-            hook=self.hook,
-        )
-
-    def propose(self, requester: str = "dana", request: str = "do it") -> str:
-        task_id = self.lk.submit(requester, request)
-        self.lk.run(task_id)
-        return task_id
-
-    def decisions(self, task_id: str) -> list[ApprovalDecided]:
-        return [
-            se.event for se in self.store.read(task_id) if isinstance(se.event, ApprovalDecided)
-        ]
+from lockkeeper.service import NotAllowed, NotFound
 
 
 @pytest.fixture

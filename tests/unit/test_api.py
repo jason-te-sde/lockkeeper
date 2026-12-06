@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import todo_key
-from test_service import Rig, call, lead_plan, make_rig, reply, self_plan
+from helpers import Rig, call, reply, todo_key
+from test_service import lead_plan, make_rig, self_plan
 
 from lockkeeper.api.app import create_app
 from lockkeeper.api.session import COOKIE, sign

@@ -1,0 +1,257 @@
+"""Builds a running lockkeeper service from configuration and the environment."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import signal
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import uvicorn
+from sluice.approvals.records import ApprovalRegistry, MemoryApprovals
+from sluice.core.config import KernelConfig
+from sluice.models.base import ModelAdapter, ModelReply
+from sluice.store.base import EventStore
+from sluice.store.memory import MemoryStore
+from sluice.store.postgres import PostgresApprovals, PostgresStore, migrate
+from sluice.worker.ports import Clock, Hook, SystemClock
+from sluice.worker.pump import Worker
+
+from lockkeeper.agent.models import build_model
+from lockkeeper.config import ConfigError, LockkeeperConfig, load_config
+from lockkeeper.jira.client import JiraClient
+from lockkeeper.jira.gateway import JiraGateway, make_write_client
+from lockkeeper.kb import KnowledgeBase
+from lockkeeper.mcp_server import CREDENTIAL_KEYS, read_credentials_file
+from lockkeeper.meta import MemoryMeta, MetaStore, PostgresMeta, migrate_meta
+from lockkeeper.mockjira.core import MockJira
+from lockkeeper.mockjira.fixtures import load_fixture
+from lockkeeper.mockjira.http import asgi_app
+from lockkeeper.runner import Runner
+from lockkeeper.service import Lockkeeper
+from lockkeeper.tools.mcp_binding import mcp_registry
+
+MOCK_PORT = 8710
+EXECUTE_TIMEOUT_MS = 20_000
+DEFAULT_ENV_FILE = "~/.config/lockkeeper-jira.env"
+PLACEHOLDER = {"JIRA_EMAIL": "mock@example.com", "JIRA_API_TOKEN": "mock-token"}
+TEST_KILL_POINT = "after_dispatch"
+
+
+@dataclass
+class Built:
+    """A wired service and its runner, with what must be released when it stops."""
+
+    cfg: LockkeeperConfig
+    service: Lockkeeper
+    runner: Runner
+    persistent: bool
+    _stack: contextlib.ExitStack
+
+    def close(self) -> None:
+        """Stop the runner, then the mock Jira and delete temporary files."""
+        try:
+            self.runner.stop()
+        finally:
+            self._stack.close()
+
+
+def binding_key() -> bytes:
+    """Read the approval binding key from `LOCKKEEPER_BINDING_KEY`.
+
+    Raises:
+        ConfigError: The variable is unset, not hex, or shorter than 32 hex characters.
+    """
+    raw = os.environ.get("LOCKKEEPER_BINDING_KEY")
+    if not raw:
+        raise ConfigError("LOCKKEEPER_BINDING_KEY is not set; it holds the approval binding key")
+    try:
+        key = bytes.fromhex(raw)
+    except ValueError:
+        raise ConfigError("LOCKKEEPER_BINDING_KEY must be hex") from None
+    if len(raw) < 32:
+        raise ConfigError(f"LOCKKEEPER_BINDING_KEY has {len(raw)} hex characters; need at least 32")
+    return key
+
+
+def hook_from_env() -> Hook | None:
+    """Return the restart-test hook, only when `LOCKKEEPER_TEST_HOOKS=1` asks for it.
+
+    With `LOCKKEEPER_TEST_KILL_AT=after_dispatch` the process kills itself with SIGKILL right
+    after an action is dispatched, which is how the restart test simulates a crash mid-write.
+    """
+    if os.environ.get("LOCKKEEPER_TEST_HOOKS") != "1":
+        return None
+    if os.environ.get("LOCKKEEPER_TEST_KILL_AT") != TEST_KILL_POINT:
+        return None
+
+    def kill(point: str, worker: Worker) -> None:
+        del worker
+        if point == TEST_KILL_POINT:
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    return kill
+
+
+def _write_private(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _credentials(stack: contextlib.ExitStack) -> tuple[dict[str, str], Path]:
+    """Resolve the Jira settings and the credentials file the MCP server can be given.
+
+    The file named by `LOCKKEEPER_JIRA_ENV_FILE` (default `~/.config/lockkeeper-jira.env`)
+    comes first, the process environment fills any gap. When the file does not hold all three
+    settings, a private temporary file with the merged values is made for the MCP server,
+    whose own environment is deliberately minimal.
+    """
+    named = os.environ.get("LOCKKEEPER_JIRA_ENV_FILE")
+    path = Path(named).expanduser() if named else Path(DEFAULT_ENV_FILE).expanduser()
+    from_file = read_credentials_file(path) if named or path.exists() else {}
+    found = {k: from_file.get(k) or os.environ.get(k) or "" for k in CREDENTIAL_KEYS}
+    missing = [k for k, v in found.items() if not v]
+    if missing:
+        raise ConfigError(f"{', '.join(missing)} not set in the credentials file or environment")
+    if all(from_file.get(k) for k in CREDENTIAL_KEYS):
+        return found, path
+    workdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="lockkeeper-")))
+    merged = workdir / "jira.env"
+    _write_private(merged, "".join(f"{k}={v}\n" for k, v in found.items()))
+    return found, merged
+
+
+def _start_mock(stack: contextlib.ExitStack, fixture: Path, port: int, url: str) -> None:
+    mock = MockJira(lambda: time.time_ns() // 1_000_000, site_url=url)
+    mock.load(load_fixture(fixture))
+    server = uvicorn.Server(
+        uvicorn.Config(asgi_app(mock), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, name="lockkeeper-mock-jira", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            raise ConfigError(f"the mock Jira could not listen on 127.0.0.1:{port}")
+        time.sleep(0.01)
+
+    def stop() -> None:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+    stack.callback(stop)
+
+
+def _config_copy(workdir: Path, original: Path, site_url: str) -> Path:
+    """Copy the config with `site_url` replaced and `kb_dir` made absolute."""
+    cfg = load_config(original)
+    kb_dir = (original.parent / cfg.kb_dir).resolve()
+    text = re.sub(r"(?m)^(site_url|kb_dir)\s*=.*\n?", "", original.read_text(encoding="utf-8"))
+    header = f"site_url = {json.dumps(site_url)}\nkb_dir = {json.dumps(str(kb_dir))}\n"
+    copy = workdir / "lockkeeper.toml"
+    copy.write_text(header + text, encoding="utf-8")
+    return copy
+
+
+def build_service(
+    cfg_path: Path,
+    *,
+    dsn: str | None,
+    mock_fixture: Path | None = None,
+    mock_port: int = MOCK_PORT,
+    scripted: Sequence[ModelReply] | None = None,
+    model: ModelAdapter | None = None,
+    hook: Hook | None = None,
+    threads: int = 2,
+) -> Built:
+    """Build the service and its (not yet started) runner the way `serve` runs them.
+
+    Stores are Postgres when `dsn` is given and in memory otherwise. With `mock_fixture` a mock
+    Jira is served over HTTP on `mock_port`, the effective `site_url` is that mock, and the
+    MCP server is pointed at it through private temporary files.
+
+    Raises:
+        ConfigError: The binding key, the configuration or the Jira settings are missing or
+            invalid.
+    """
+    key = binding_key()
+    stack = contextlib.ExitStack()
+    try:
+        workdir: Path | None = None
+        if mock_fixture is not None:
+            workdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="lockkeeper-")))
+            url = f"http://127.0.0.1:{mock_port}"
+            cfg_path = _config_copy(workdir, cfg_path, url)
+            creds = workdir / "jira.env"
+            _write_private(
+                creds,
+                f"JIRA_BASE_URL={url}\n" + "".join(f"{k}={v}\n" for k, v in PLACEHOLDER.items()),
+            )
+            credentials = read_credentials_file(creds)
+            _start_mock(stack, mock_fixture, mock_port, url)
+        else:
+            credentials, creds = _credentials(stack)
+        cfg = load_config(cfg_path)
+        base_url, email, token = (credentials[k] for k in CREDENTIAL_KEYS)
+        gateway = JiraGateway(
+            JiraClient(base_url, email, token),
+            cfg,
+            write_client=make_write_client(base_url, email, token),
+        )
+        kb_dir = (cfg_path.parent / cfg.kb_dir).resolve()
+        kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else KnowledgeBase([])
+        store: EventStore
+        approvals: ApprovalRegistry
+        meta: MetaStore
+        if dsn is None:
+            store, approvals, meta = MemoryStore(), MemoryApprovals(), MemoryMeta()
+        else:
+            migrate(dsn)
+            migrate_meta(dsn)
+            store, approvals, meta = PostgresStore(dsn), PostgresApprovals(dsn), PostgresMeta(dsn)
+        clock: Clock = SystemClock()
+        server_args = [
+            "-m",
+            "lockkeeper.mcp_server",
+            "--config",
+            str(cfg_path),
+            "--credentials-file",
+            str(creds),
+        ]
+        runners: list[Runner] = []
+
+        def announce(task_id: str) -> None:
+            for runner in runners:
+                runner.enqueue(task_id)
+
+        service = Lockkeeper(
+            cfg=cfg,
+            kernel=KernelConfig(binding_key=key, execute_timeout_ms=EXECUTE_TIMEOUT_MS),
+            store=store,
+            approvals=approvals,
+            meta=meta,
+            gateway=gateway,
+            kb=kb,
+            model=model or build_model(cfg, scripted=scripted),
+            clock=clock,
+            tools=lambda: mcp_registry(
+                cfg, gateway, command=sys.executable, args=server_args, kb=kb
+            ),
+            on_runnable=announce,
+            hook=hook,
+        )
+        runner = Runner(service, store, clock, threads=threads)
+        runners.append(runner)
+        return Built(cfg, service, runner, dsn is not None, stack)
+    except BaseException:
+        stack.close()
+        raise

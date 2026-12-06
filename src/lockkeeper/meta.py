@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from importlib import resources
 from typing import Protocol
+
+import psycopg
 
 
 @dataclass(frozen=True)
@@ -157,3 +160,117 @@ class MemoryMeta:
         """Return the task's feedback, or None."""
         with self._lock:
             return self._feedback.get(task_id)
+
+
+def migrate_meta(dsn: str) -> None:
+    """Create lockkeeper's tables if they do not exist. Safe to run repeatedly.
+
+    Run sluice's own `migrate` first; these tables sit next to its tables in the same database.
+    """
+    ddl = resources.files("lockkeeper").joinpath("schema.sql").read_text(encoding="utf-8")
+    with psycopg.connect(dsn) as conn:
+        conn.execute(ddl.encode())
+
+
+class PostgresMeta:
+    """MetaStore backed by Postgres; a connection is opened per operation."""
+
+    def __init__(self, dsn: str) -> None:
+        """Remember the connection string. Run `migrate_meta` first."""
+        self._dsn = dsn
+
+    def add_task(self, meta: TaskMeta) -> None:
+        """Record a new task."""
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO lk_tasks (task_id, requester, request, created_at) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (task_id) DO UPDATE SET "
+                "requester=EXCLUDED.requester, request=EXCLUDED.request, "
+                "created_at=EXCLUDED.created_at",
+                (meta.task_id, meta.requester, meta.request, meta.created_at),
+            )
+
+    def task(self, task_id: str) -> TaskMeta | None:
+        """Return the task's record, or None."""
+        with psycopg.connect(self._dsn) as conn:
+            row = conn.execute(
+                "SELECT task_id, requester, request, created_at FROM lk_tasks WHERE task_id=%s",
+                (task_id,),
+            ).fetchone()
+        return None if row is None else TaskMeta(*row)
+
+    def tasks(self, limit: int = 50) -> list[TaskMeta]:
+        """Return the newest tasks first."""
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT task_id, requester, request, created_at FROM lk_tasks "
+                "ORDER BY created_at DESC, task_id LIMIT %s",
+                (limit,),
+            ).fetchall()
+        return [TaskMeta(*row) for row in rows]
+
+    def open_request(self, task_id: str, effect_id: str, plan_hash: str, at: int) -> None:
+        """Record a pending approval request. Idempotent by effect id."""
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO lk_requests (effect_id, task_id, plan_hash, opened_at) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (effect_id) DO NOTHING",
+                (effect_id, task_id, plan_hash, at),
+            )
+
+    def close_request(self, effect_id: str, at: int) -> None:
+        """Close one request, named by its effect id. Idempotent; unknown ids are ignored."""
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "UPDATE lk_requests SET closed_at=%s WHERE effect_id=%s AND closed_at IS NULL",
+                (at, effect_id),
+            )
+
+    def pending_requests(self) -> list[tuple[str, str]]:
+        """Return (task_id, plan_hash) for every open request, oldest first."""
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT task_id, plan_hash FROM lk_requests WHERE closed_at IS NULL "
+                "ORDER BY opened_at, effect_id"
+            ).fetchall()
+        return [(task_id, plan_hash) for task_id, plan_hash in rows]
+
+    def add_notification(self, effect_id: str, task_id: str, kind: str, text: str, at: int) -> None:
+        """Record a notification. Idempotent by effect id."""
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO lk_notifications (effect_id, task_id, kind, body, at) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (effect_id) DO NOTHING",
+                (effect_id, task_id, kind, text, at),
+            )
+
+    def notifications(self, task_id: str) -> list[Notification]:
+        """Return the task's notifications, oldest first."""
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT effect_id, task_id, kind, body, at FROM lk_notifications "
+                "WHERE task_id=%s ORDER BY at, effect_id",
+                (task_id,),
+            ).fetchall()
+        return [Notification(*row) for row in rows]
+
+    def set_feedback(self, task_id: str, user: str, score: int, correction: str, at: int) -> None:
+        """Store the task's feedback, replacing any earlier one."""
+        with psycopg.connect(self._dsn) as conn:
+            conn.execute(
+                "INSERT INTO lk_feedback (task_id, user_name, score, correction, at) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (task_id) DO UPDATE SET "
+                "user_name=EXCLUDED.user_name, score=EXCLUDED.score, "
+                "correction=EXCLUDED.correction, at=EXCLUDED.at",
+                (task_id, user, score, correction, at),
+            )
+
+    def feedback(self, task_id: str) -> Feedback | None:
+        """Return the task's feedback, or None."""
+        with psycopg.connect(self._dsn) as conn:
+            row = conn.execute(
+                "SELECT task_id, user_name, score, correction, at FROM lk_feedback "
+                "WHERE task_id=%s",
+                (task_id,),
+            ).fetchone()
+        return None if row is None else Feedback(*row)

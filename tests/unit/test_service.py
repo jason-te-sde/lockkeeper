@@ -24,7 +24,7 @@ from lockkeeper.config import ConfigError, LockkeeperConfig
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
 from lockkeeper.kb import KnowledgeBase
-from lockkeeper.meta import MemoryMeta, TaskMeta
+from lockkeeper.meta import MemoryMeta
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.faults import Fault
 from lockkeeper.service import Lockkeeper, NotAllowed, NotFound
@@ -617,34 +617,6 @@ def test_build_model_builds_the_compat_adapter_without_showing_the_key(
     assert model.provider == "digitalocean"
     assert "sekrit-value" not in repr(model)
     assert os.environ["DO_MODEL_ACCESS_KEY"] == "sekrit-value"
-
-
-def test_memory_meta_is_idempotent() -> None:
-    meta = MemoryMeta()
-    meta.add_task(TaskMeta("t1", "dana", "req", 1))
-    assert meta.task("t1") == TaskMeta("t1", "dana", "req", 1)
-    assert meta.task("nope") is None
-    assert [m.task_id for m in meta.tasks()] == ["t1"]
-    meta.open_request("t1", "e1", "h1", 5)
-    meta.open_request("t1", "e1", "h1", 6)
-    assert meta.pending_requests() == [("t1", "h1")]
-    meta.open_request("t1", "e2", "h2", 6)
-    meta.close_request("e1", 7)
-    meta.close_request("e1", 8)
-    meta.close_request("nope", 8)
-    assert meta.pending_requests() == [("t1", "h2")]
-    meta.close_request("e2", 9)
-    meta.open_request("t1", "e1", "h1", 9)
-    assert meta.pending_requests() == []
-    meta.add_notification("n1", "t1", "finish", "done", 10)
-    meta.add_notification("n1", "t1", "finish", "done", 11)
-    assert len(meta.notifications("t1")) == 1
-    assert meta.feedback("t1") is None
-    meta.set_feedback("t1", "dana", 3, "a", 12)
-    meta.set_feedback("t1", "dana", 5, "b", 13)
-    fb = meta.feedback("t1")
-    assert fb is not None
-    assert (fb.score, fb.correction, fb.at) == (5, "b", 13)
 
 
 # -- reject -----------------------------------------------------------------------------------

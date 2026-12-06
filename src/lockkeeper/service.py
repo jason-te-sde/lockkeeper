@@ -265,6 +265,19 @@ class Lockkeeper:
         self._runnable(task_id)
         return task_id
 
+    def state(self, task_id: str) -> TaskState:
+        """Return the task folded from its event log.
+
+        Raises:
+            NotFound: No such task.
+        """
+        return self._load(task_id)[2]
+
+    def record_runner_error(self, task_id: str, error: str) -> None:
+        """Record that running the task raised; `error` is the exception's type name only."""
+        effect_id = f"{task_id}:runner_error:{uuid.uuid4().hex[:8]}"
+        self._meta.add_notification(effect_id, task_id, "runner_error", error, self._now())
+
     def run(self, task_id: str) -> TaskState:
         """Run the task's effects until it waits for a human, a timer or is finished.
 

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pytest
+from sluice.store.postgres import migrate
 
 from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
+from lockkeeper.meta import migrate_meta
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.fixtures import load_fixture
 
@@ -64,3 +67,14 @@ def cfg() -> LockkeeperConfig:
 @pytest.fixture
 def gw(client: JiraClient, cfg: LockkeeperConfig) -> JiraGateway:
     return JiraGateway(client, cfg, write_client=client)
+
+
+@pytest.fixture(scope="session")
+def dsn() -> str:
+    """The integration database, migrated; the test skips itself without one."""
+    value = os.environ.get("LOCKKEEPER_TEST_DSN")
+    if not value:
+        pytest.skip("LOCKKEEPER_TEST_DSN is not set")
+    migrate(value)
+    migrate_meta(value)
+    return value

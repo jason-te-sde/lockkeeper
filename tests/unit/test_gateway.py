@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -86,6 +87,19 @@ def test_created_key_by_label_finds_a_restricted_issue_by_key_only(
     assert gw.created_key_by_label("lk-here") == key
     with pytest.raises(ValueError, match="idempotency"):
         gw.created_key_by_label("confidential")
+
+
+def test_created_key_by_label_asks_for_labels_only(gw: JiraGateway, mock: MockJira) -> None:
+    asked: list[Any] = []
+    real = gw._client.search
+
+    def spy(jql: str, *, fields: Any, limit: int = 20) -> Any:
+        asked.append(tuple(fields))
+        return real(jql, fields=fields, limit=limit)
+
+    gw._client.search = spy  # type: ignore[method-assign]
+    gw.created_key_by_label("lk-nothing")
+    assert asked == [("labels",)]
 
 
 def test_guard_write_reads_through_the_write_client(

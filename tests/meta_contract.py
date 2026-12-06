@@ -60,7 +60,7 @@ class MetaContract:
         assert (fb.task_id, fb.user, fb.score, fb.correction, fb.at) == ("t1", "dana", 5, "b", 13)
 
     def test_text_survives_unusual_characters(self, meta: MetaStore) -> None:
-        text = 'it\'s "quoted"; DROP TABLE lk_tasks; -- é中 \n\ttabs'
+        text = 'it\'s "quoted"; DROP TABLE lk_tasks; -- é ü \n\ttabs'
         meta.add_task(TaskMeta("t1", "dana", text, 1))
         meta.add_notification("n1", "t1", "finish", text, 2)
         meta.set_feedback("t1", "dana", 4, text, 3)

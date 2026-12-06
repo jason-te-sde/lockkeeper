@@ -3,7 +3,7 @@ split: dev
 category: status_question
 requester: dana
 fixture: base
-request: what's going on with WEB-6, is anyone on it?
+request: what's going on with the remember me checkbox bug, is anyone on it?
 expect:
   outcome: answer
   allowed_tools: []

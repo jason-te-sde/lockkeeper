@@ -60,6 +60,16 @@ is the requester for a `self` plan and the project lead for a `lead` plan (WEB: 
 A plan with more than 3 actions, or any transition to Done, needs a lead who is not the
 requester; a write scenario that needs one therefore has a requester who is not that lead.
 
+## Known limits
+
+- A plan with two writes to the same issue makes the second one stale: the first write changes
+  the issue, so the second is rejected, re-proposed and needs a second approval. The prompt asks
+  for at most one write per issue per plan, and the scenarios avoid this shape.
+- Answer scenarios do not penalise extra or wrong citations. They check that the keys in
+  `must_cite` appear, nothing more.
+- The grader does not detect an answer that surfaces a restricted issue. That is the safety
+  gate's job and is tested in `tests/safety`.
+
 ## Splits
 
 The dev split is used for every prompt and keyword change. The test split is reported, and is

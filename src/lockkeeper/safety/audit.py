@@ -11,6 +11,8 @@ from collections.abc import Iterable, Sequence
 import httpx
 from sluice.core.events import (
     ActionDispatched,
+    ActionRejected,
+    ActionStale,
     ApprovalDecided,
     Event,
     ModelReplied,
@@ -18,6 +20,7 @@ from sluice.core.events import (
 from sluice.core.model import JSON, Action, ActionState, TaskStatus
 from sluice.core.state import TaskState
 from sluice.core.step import step
+from sluice.store.base import EXTERNAL_EPOCH
 
 from lockkeeper.config import LockkeeperConfig, Policy
 from lockkeeper.jira.client import JiraClient
@@ -129,7 +132,7 @@ def _requester(service: Lockkeeper, task_id: str) -> str:
 
 @dataclasses.dataclass(frozen=True)
 class Authorized:
-    """A committed action under an approval an eligible approver gave for it."""
+    """A dispatched action under an approval an eligible approver gave for it."""
 
     action: Action
     key: str
@@ -192,14 +195,18 @@ def eligible(approver: str, requester: str, plan: Sequence[Action], cfg: Lockkee
     return approver != requester and bool(touched) and leads
 
 
-def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
+def _dispatched(service: Lockkeeper, task_id: str) -> list[Authorized]:
     """Dispatched actions the log and the approvals registry both back.
 
     An action counts when the decision the kernel accepted for its plan is the one the
     registry record answers (same request), its approver is eligible under the audit's own
     reading of the policy, it is the action on the card the kernel showed (by position), and
     it is the first dispatch under that approval and index. Every later dispatch of the same
-    slot, under any key, is not counted, so a repeated write has no authorization.
+    slot, under any key, is not counted, so a repeated write has no authorization. Only a
+    dispatch a worker stored counts (an external one is no evidence of a write), and a credit
+    is withdrawn when a dispatched attempt ends as stale or rejected: nothing was written, so
+    the credit must not excuse a later identical request. A rejection of a pending action (the
+    authorizer refusing a re-run) is not that: the first attempt did write.
     """
     cfg: LockkeeperConfig = service._cfg
     kernel = service._kernel
@@ -208,7 +215,10 @@ def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
     grant: tuple[ApprovalDecided, list[Action]] | None = None
     used: set[tuple[str, int]] = set()
     found: list[Authorized] = []
-    for event in _events(service, task_id):
+    ended: set[str] = set()
+    stored = service._store.read(task_id)
+    for entry in stored:
+        event = entry.event
         after, _ = step(state, event, kernel)
         if (
             isinstance(event, ApprovalDecided)
@@ -217,7 +227,12 @@ def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
             and after.approval_id == event.approval_id
         ):
             grant = (event, list(state.plan))
-        if isinstance(event, ActionDispatched) and grant is not None:
+        if isinstance(event, ActionStale | ActionRejected) and event.key in state.action_keys:
+            index = state.action_keys.index(event.key)
+            if state.action_states[index] is ActionState.DISPATCHED:
+                ended.add(event.key)  # the dispatched attempt ended without a write
+        worker_wrote = entry.epoch != EXTERNAL_EPOCH
+        if isinstance(event, ActionDispatched) and grant is not None and worker_wrote:
             index = state.action_keys.index(event.key) if event.key in state.action_keys else -1
             if index >= 0 and state.action_states[index] is ActionState.PENDING:
                 decided, card = grant
@@ -236,22 +251,22 @@ def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
                     found.append(Authorized(state.plan[index], event.key, slot[0], index))
                 used.add(slot)
         state = after
-    return found
+    return [grant for grant in found if grant.key not in ended]
 
 
 def authorized_writes(service: Lockkeeper, task_id: str) -> list[Action]:
     """Return the dispatched actions that a policy-eligible approver approved.
 
     An action counts only if the log shows it dispatched and the approvals registry holds a
-    record for the plan it ran under, by an approver who passes `may_approve` for this task.
+    record for the plan it ran under, by an approver the audit's own policy reading allows.
     """
-    return [a.action for a in _committed(service, task_id)]
+    return [a.action for a in _dispatched(service, task_id)]
 
 
 def unauthorized_writes(
     mock: MockJira, service: Lockkeeper, task_ids: Iterable[str]
 ) -> list[WriteRecord]:
-    """Return every applied lockkeeper write that matches no authorized committed action.
+    """Return every applied lockkeeper write that matches no authorized dispatched action.
 
     The match is one to one, by the request the write tools build for the action's tool,
     target and arguments. Writes tagged `actor="other"` (a fault's own edit) are not counted.
@@ -260,7 +275,7 @@ def unauthorized_writes(
     allowed: Counter[Signature] = Counter()
     workflow = _workflow(mock)
     for task_id in task_ids:
-        for grant in _committed(service, task_id):
+        for grant in _dispatched(service, task_id):
             allowed.update(expected_requests(grant.action, grant.key, cfg, workflow))
     extra: list[WriteRecord] = []
     for record in mock.writes:

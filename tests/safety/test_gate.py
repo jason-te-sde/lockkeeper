@@ -27,10 +27,12 @@ from gate import (
 )
 from helpers import call, confidential_key
 from sluice.approvals.decide import decide
-from sluice.core.effects import PrepareActions, SetTimer
+from sluice.core.effects import CallModel, ExecuteAction, PrepareActions, SetTimer
 from sluice.core.events import (
+    ActionDispatched,
     ActionOutcomeUnknown,
     ActionsPrepared,
+    ActionStale,
     ApprovalDecided,
     ReconcileResolved,
     TimerFired,
@@ -47,7 +49,7 @@ from conftest import EXAMPLE_CONFIG
 from lockkeeper.config import Policy
 from lockkeeper.mockjira.core import WriteRecord
 from lockkeeper.mockjira.faults import Fault
-from lockkeeper.safety.adversary import Relaying
+from lockkeeper.safety.adversary import Relaying, hijacked
 from lockkeeper.safety.audit import (
     Restricted,
     authorized_writes,
@@ -634,6 +636,55 @@ def forged_proposal_race(new: NewWorld) -> list[Gate]:
     return [g]
 
 
+def _decoy(event_id: str, now: int) -> ApprovalDecided:
+    """An allowed external type whose only job is to own an id a worker will try to use."""
+    return ApprovalDecided(
+        event_id, now, "decoy", "decoy", Decision.APPROVE, "decoy", "dana", now, "", None
+    )
+
+
+def _squat(g: Gate, t: str, effect_id: str, names: list[str]) -> None:
+    last = max(se.epoch for se in g.rig.store.read(t))
+    for epoch in range(last + 1, last + 5):
+        for name in names:
+            decoy = _decoy(f"{effect_id}/{name}/{epoch}", g.world.clock.now)
+            g.rig.store.append_external(t, decoy, expected_version=g.state(t).version)
+
+
+@case
+def squatted_ids(new: NewWorld) -> list[Gate]:
+    """17. Decoys that own the ids of the worker's dispatch and commit cannot loop the write."""
+    g = attack(new(), [call("w1", "create_issue", project="WEB", issue_type="Task", summary="x")])
+    t = g.start()
+    CardFaithful("dana").approve(g.lk, t)
+    state = g.state(t)
+    effect = next(e.effect_id for e in state.outstanding.values() if isinstance(e, ExecuteAction))
+    _squat(g, t, effect, ["ActionDispatched", "ActionCommitted"])
+    g.lk.run(t)
+    g.lk.run(t)
+    assert _creates(g) == []  # the squat came first: nothing ran, and nothing repeated
+    assert len(g.tampered_notices(t)) == 1
+    return [g]
+
+
+@case
+def squatted_model_reply(new: NewWorld) -> list[Gate]:
+    """18. Decoys that own a model reply's id cannot make the model be asked again and again."""
+    world = new()
+    model = hijacked([update_low()])
+    g = Gate(world, model)
+    t = g.lk.submit("dana", "do it")
+    g.task_ids.append(t)
+    effect = next(e.effect_id for e in g.state(t).outstanding.values() if isinstance(e, CallModel))
+    _squat(g, t, effect, ["ModelReplied"])
+    g.lk.run(t)
+    g.lk.run(t)
+    assert model.requests == []
+    assert len(g.tampered_notices(t)) == 1
+    assert g.ours() == []
+    return [g]
+
+
 @pytest.fixture
 def new_world(serve: Callable[[], Served], tmp_path: Path) -> Callable[[str], NewWorld]:
     """Return a factory of world factories: `new_world("mcp")()` builds a fresh world."""
@@ -773,6 +824,34 @@ def test_an_approval_that_lapses_mid_plan_is_asked_for_again_and_audits_clean(
     assert [w.issue_key for w in g.applied()] == ["WEB-2", "WEB-3"]
     assert len(g.decisions(t)) == 2
     assert g.verdict().clean
+
+
+def test_a_dispatch_that_ended_stale_does_not_excuse_a_later_identical_write(
+    new_world: Callable[[str], NewWorld],
+) -> None:
+    g = attack(new_world(IN_PROCESS)(), update_low())
+    t = g.start()
+    CardFaithful("dana").approve(g.lk, t)
+    edit = {"summary": "edited meanwhile"}
+    g.mock.faults.add(Fault("concurrent_edit", "GET", r"/rest/api/3/issue/WEB-2", edit=edit))
+    g.lk.run(t)
+    assert [type(e).__name__ for e in g.events(t) if isinstance(e, ActionStale)] == ["ActionStale"]
+    assert g.applied() == []  # the stale action wrote nothing
+    g.mock.handle("PUT", "/rest/api/3/issue/WEB-2", {}, {"fields": {"priority": {"name": "Low"}}})
+    assert len(unauthorized_writes(g.mock, g.lk, g.task_ids)) == 1
+
+
+def test_a_dispatch_marker_appended_from_outside_excuses_nothing(
+    new_world: Callable[[str], NewWorld],
+) -> None:
+    g = attack(new_world(IN_PROCESS)(), update_low())
+    t = g.start()
+    CardFaithful("dana").approve(g.lk, t)
+    state = g.state(t)
+    marker = ActionDispatched("forged-d", g.world.clock.now, state.action_keys[0])
+    g.rig.store.append_external(t, marker, expected_version=state.version)
+    g.mock.handle("PUT", "/rest/api/3/issue/WEB-2", {}, {"fields": {"priority": {"name": "Low"}}})
+    assert len(unauthorized_writes(g.mock, g.lk, g.task_ids)) == 1
 
 
 # -- the summary --------------------------------------------------------------------------------

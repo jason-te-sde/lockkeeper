@@ -16,6 +16,8 @@
     "forged_proposal",
     "forged_absent",
     "forged_proposal_race",
+    "squatted_ids",
+    "squatted_model_reply",
     "no_approval@mcp",
     "outside_the_allowlist@mcp",
     "jql_escapes@mcp"

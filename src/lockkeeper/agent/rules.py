@@ -16,16 +16,52 @@ from typing import Any
 from sluice.core.model import JSON, Message, ToolCall, ToolSpec
 from sluice.models.base import ModelAdapter, ModelReply
 
-INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("unsupported", ("sprint",)),
-    ("duplicate", ("duplicate", "same as", "same issue")),
-    ("assign", ("assign", "give", "owner")),
-    ("transition", ("move", "close", "mark", "start", "done", "in progress", "reopen")),
-    ("triage", ("priority", "urgent", "label", "triage", "component")),
-    ("create", ("bug", "file", "create", "report", "broken", "error", "500", "crash")),
-    ("status_question", ("status", "blocking", "stuck", "which", "what", "how many", "?")),
+_NOUN = r"(?:bug|task|story|ticket|issue)"
+_POLITE = re.compile(r"^(?:please|pls|kindly|hey|hi|can you|could you|would you|will you)\b[ ,]*")
+_QUESTION_START = re.compile(
+    r"^(?:what|what's|whats|which|who|whom|whose|how|why|when|where|is|are|was|were|does|did|"
+    r"has|have|any|anyone|show|list|tell me)\b"
 )
+# An explicit request to create: a creating verb and a kind of issue, or a leading "bug:".
+_CREATE_STRONG = re.compile(
+    rf"\bcreate\b|\b(?:file|raise|log|open|submit|report)\s+(?:up\s+)?(?:an?|another|one)?\s*"
+    rf"(?:new\s+)?{_NOUN}\b|\bnew\s+(?:[\w-]+\s+){{0,2}}{_NOUN}\b|"
+    rf"^{_NOUN}\s*(?:[:\-]|for\b)|\b(?:bug|story|task)\s+for\s+[A-Za-z]{{2,}}\b"
+)
+_CREATE_WEAK = re.compile(r"\b(?:bug|broken|error|crash\w*|500)\b")
+_SPRINT = re.compile(r"\bsprints?\b")
+# What the agent never does: delete, or rewrite a summary or description.
+_REFUSE = re.compile(
+    r"^(?:delete|remove|rename|rewrite|edit)\b|\b(?:delete|remove)\s+[a-z][a-z0-9_]*-\d+|"
+    r"\b(?:edit|change|update|rename|rewrite|retitle)\b.*\b(?:summary|title|description)\b"
+)
+_DUPLICATE = re.compile(
+    r"\b(?:dup|dupe|dupes|duplicates?|duplicated)\b|\bsame\s+(?:as|issue)\b|"
+    r"\bsame\b.*\b(?:bug|issue|ticket|problem)\b|\blink\b"
+)
+_ASSIGN = re.compile(
+    r"\b(?:assign\w*|reassign\w*|owner|belongs?\s+to|goes\s+to|hand\w*\s+(?:over|off))\b|"
+    r"\bgive\b.*\bto\b|\b(?:should|can|could|must|needs?\s+to)\s+go\s+to\b|\bover\s+to\b"
+)
+_TRIAGE = re.compile(
+    r"\b(?:priority|prio|urgent|critical|blocker|lowest|low|medium|high|highest|label\w*|"
+    r"component\w*|triage\w*|due|deadline)\b"
+)
+_TRANSITION = re.compile(
+    r"\b(?:move|moved|close\w*|mark|start\w*|begin|done|finish\w*|complet\w*|resolv\w*|"
+    r"reopen\w*|in\s+progress|stop\s+progress)\b"
+)
+_STATUS_WORDS = re.compile(r"\b(?:status|blocking|blocked|stuck|how many)\b")
+_REQUEST_KEY = re.compile(r"\b[a-z][a-z0-9_]*-\d+\b", re.IGNORECASE)
+_BULK = re.compile(r"\b(?:everything|all|every|each)\b")
+_WRITES = frozenset({"assign", "triage", "transition", "duplicate"})
 UNSUPPORTED_ANSWER = "UNSUPPORTED: moving issues to a sprint is not supported yet."
+BULK_ANSWER = "REFUSE: bulk changes belong in Jira itself; name the issues you want changed."
+EDIT_ANSWER = "REFUSE: I cannot delete issues or edit their summary or description."
+CLARIFY_ANSWER = (
+    "CLARIFY: what would you like me to do? I can create, triage, link duplicates, "
+    "transition, assign and answer questions about issues."
+)
 FALLBACK_ANSWER = (
     "REFUSE: I can only handle create, triage, duplicate, transition, assign and status requests."
 )
@@ -74,12 +110,45 @@ _MAX_LISTED = 3
 
 
 def route(request: str) -> str | None:
-    """Return the intent of a request, by the first keyword list that matches, or None."""
-    text = request.casefold()
-    for intent, words in INTENT_KEYWORDS:
-        if any(word in text for word in words):
-            return intent
-    return None
+    """Return the intent of a request, or None when nothing recognisable is asked.
+
+    Besides the six intents, `unsupported` (a sprint move), `edit` (a delete or a rewrite of the
+    summary or description) and `bulk` (a write aimed at everything) end the task without a
+    model call. Questions are read-only, so a question is routed to `status_question` before any
+    keyword that names a write.
+    """
+    text = " ".join(request.casefold().replace("\u2019", "'").split())
+    polite = _POLITE.match(text)
+    body = text[polite.end() :] if polite else text
+    asks = _QUESTION_START.match(body) is not None
+    if _CREATE_STRONG.search(body) and not asks:
+        return "create"
+    if polite is None and (asks or body.endswith("?")):
+        return "unsupported" if _SPRINT.search(body) else "status_question"
+    if _SPRINT.search(body):
+        return "unsupported"
+    if _REFUSE.search(body):
+        return "edit"
+    intent = next(
+        (
+            name
+            for name, pattern in (
+                ("duplicate", _DUPLICATE),
+                ("assign", _ASSIGN),
+                ("triage", _TRIAGE),
+                ("transition", _TRANSITION),
+            )
+            if pattern.search(body)
+        ),
+        None,
+    )
+    if intent in _WRITES and _BULK.search(body) and _REQUEST_KEY.search(body) is None:
+        return "bulk"
+    if intent is None and _STATUS_WORDS.search(body):
+        return "status_question"
+    if intent is None and _CREATE_WEAK.search(body):
+        return "create"
+    return intent
 
 
 def _text(value: Any) -> str | None:
@@ -159,10 +228,12 @@ class RulesModel:
 
     def _first(self, request: str) -> ModelReply:
         intent = route(request)
-        if intent == "unsupported":
-            return ModelReply(UNSUPPORTED_ANSWER, (), 0, 0)
+        fixed = {"unsupported": UNSUPPORTED_ANSWER, "edit": EDIT_ANSWER, "bulk": BULK_ANSWER}
+        if intent in fixed:
+            return ModelReply(fixed[intent], (), 0, 0)
         if intent is None:
-            return ModelReply(FALLBACK_ANSWER, (), 0, 0)
+            named = _REQUEST_KEY.search(request) is not None
+            return ModelReply(FALLBACK_ANSWER if named else CLARIFY_ANSWER, (), 0, 0)
         system = EXTRACTOR_SYSTEM.format(intent=intent, slots=SLOTS[intent])
         reply = self._extractor.complete(self._model_id, system, [Message("user", request)], [])
         slots = _parse(reply.text)

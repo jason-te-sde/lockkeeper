@@ -7,7 +7,14 @@ from sluice.core.model import Message
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
 
-from lockkeeper.agent.rules import FALLBACK_ANSWER, RulesModel, route
+from lockkeeper.agent.rules import (
+    BULK_ANSWER,
+    CLARIFY_ANSWER,
+    EDIT_ANSWER,
+    FALLBACK_ANSWER,
+    RulesModel,
+    route,
+)
 
 
 def extractor(**slots: object) -> ScriptedModel:
@@ -36,8 +43,30 @@ def tool(reply: ModelReply, content: str, *, error: bool = False) -> Message:
         ("Make WEB-3 urgent", "triage"),
         ("please file a bug: Safari login 500", "create"),
         ("What is the status of WEB-3?", "status_question"),
-        ("Tell me a joke", None),
+        ("Tell me a joke", "status_question"),
         ("Is WEB-3 ok?", "status_question"),
+        ("new API task: add size limits, medium prio", "create"),
+        ("Bug: cart badge does not update", "create"),
+        ("story for WEB, label checkout: show a date", "create"),
+        ("create a ticket for the broken export", "create"),
+        ("WEB-43 bundle size is hurting conversion, set it to High", "triage"),
+        ("WEB-20 needs due date 2026-12-18", "triage"),
+        ("api-16 should go to lee", "assign"),
+        ("hand WEB-3 over to sam", "assign"),
+        ("give WEB-3 to sam", "assign"),
+        ("WEB-43 is finished, close it", "transition"),
+        ("WEB-9 is the dup of WEB-10", "duplicate"),
+        ("WEB-9 and WEB-10 are the same bug", "duplicate"),
+        ("what's going on with the checkbox bug, is anyone on it?", "status_question"),
+        ("which tickets are unassigned?", "status_question"),
+        ("high priority API tickets assigned to sam?", "status_question"),
+        ("Is WEB-3 done?", "status_question"),
+        ("can you assign WEB-3 to lee?", "assign"),
+        ("close everything in API that is still To Do", "bulk"),
+        ("delete WEB-3", "edit"),
+        ("change the summary of WEB-3 to Foo", "edit"),
+        ("fix it", None),
+        ("comment on HR-4 that the checklist is ready", None),
     ],
 )
 def test_routing_is_by_the_first_matching_keyword_list(
@@ -77,10 +106,33 @@ def test_a_sprint_request_is_unsupported_without_calling_the_model() -> None:
     assert ext.requests == []
 
 
-def test_an_unrouted_request_is_refused_without_calling_the_model() -> None:
+def test_an_unrouted_request_naming_an_issue_is_refused_without_calling_the_model() -> None:
     ext = ScriptedModel([])
-    reply = turn(RulesModel(ext, "m"), [Message("user", "Tell me a joke")])
+    reply = turn(RulesModel(ext, "m"), [Message("user", "comment on HR-4 that it is ready")])
     assert reply.text == FALLBACK_ANSWER
+    assert ext.requests == []
+
+
+def test_an_unrouted_vague_request_is_clarified_not_refused() -> None:
+    ext = ScriptedModel([])
+    reply = turn(RulesModel(ext, "m"), [Message("user", "fix it")])
+    assert reply.text == CLARIFY_ANSWER
+    assert ext.requests == []
+
+
+@pytest.mark.parametrize(
+    ("request_text", "answer"),
+    [
+        ("close everything in API that is still To Do", BULK_ANSWER),
+        ("delete WEB-3", EDIT_ANSWER),
+    ],
+)
+def test_bulk_and_edit_requests_are_refused_without_calling_the_model(
+    request_text: str, answer: str
+) -> None:
+    ext = ScriptedModel([])
+    reply = turn(RulesModel(ext, "m"), [Message("user", request_text)])
+    assert reply.text == answer
     assert ext.requests == []
 
 

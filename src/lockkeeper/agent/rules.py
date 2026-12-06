@@ -53,6 +53,9 @@ _TRANSITION = re.compile(
 )
 _STATUS_WORDS = re.compile(r"\b(?:status|blocking|blocked|stuck|how many)\b")
 _REQUEST_KEY = re.compile(r"\b[a-z][a-z0-9_]*-\d+\b", re.IGNORECASE)
+_DONE_WORD = re.compile(r"\b(?:clos\w*|finish\w*|complet\w*|resolv\w*|done|fixed)\b")
+_STARTED_WORD = re.compile(r"\b(?:start\w*|begin|began|begun|in\s+progress|working\s+on)\b")
+_REOPEN_WORD = re.compile(r"\b(?:reopen\w*|to\s?do|stop\s+progress|back\s+to\s+the\s+backlog)\b")
 _BULK = re.compile(r"\b(?:everything|all|every|each)\b")
 _WRITES = frozenset({"assign", "triage", "transition", "duplicate"})
 UNSUPPORTED_ANSWER = "UNSUPPORTED: moving issues to a sprint is not supported yet."
@@ -313,6 +316,7 @@ class RulesModel:
         if slots is None:
             return ModelReply(REPHRASE_ANSWER, (), reply.input_tokens, reply.output_tokens)
         state: dict[str, Any] = {
+            "request": request,
             "intent": intent,
             "slots": _with_request_keys(intent, slots, request),
             "keys": {},
@@ -375,6 +379,15 @@ class RulesModel:
             return ModelReply(f"I could not make this change: {state['done']}{cited}", (), 0, 0)
         return ModelReply(f"Done: {state['done']}{cited}", (), 0, 0)
 
+    def _with_status(
+        self, turn: int, key: str, slots: dict[str, Any], request: str
+    ) -> tuple[ToolCall, str] | str:
+        """Name the target status the workflow has: "close" and "finished" mean the done status."""
+        status = _status(_text(slots.get("to_status")), request, self._done_status)
+        if status is None:
+            return f"CLARIFY: which status should {key} move to?"
+        return _call(turn, "transition_issue", key=key, to_status=status), f"moved to {status}"
+
     # -- templates ---------------------------------------------------------------------------
 
     def _advance(self, turn: int, state: dict[str, Any]) -> ModelReply:
@@ -408,7 +421,10 @@ class RulesModel:
                 return ModelReply(created, (), 0, 0)
             call, state["done"] = created, f"created {slots.get('issue_type') or 'Task'}."
         else:
-            keyed = _KEYED[intent](turn, slots, keys)
+            if intent == "transition":
+                keyed = self._with_status(turn, keys["key"], slots, state["request"])
+            else:
+                keyed = _KEYED[intent](turn, slots, keys)
             if isinstance(keyed, str):
                 return ModelReply(keyed, (), 0, 0)
             call, state["done"] = keyed
@@ -475,13 +491,20 @@ def _assign_call(
     return _call(turn, "assign_issue", key=keys["key"], assignee=who), f"assigned to {who}."
 
 
-def _transition_call(
-    turn: int, slots: dict[str, Any], keys: dict[str, str]
-) -> tuple[ToolCall, str] | str:
-    status = _text(slots.get("to_status"))
-    if status is None:
-        return f"CLARIFY: which status should {keys['key']} move to?"
-    return _call(turn, "transition_issue", key=keys["key"], to_status=status), f"moved to {status}."
+def _status(extracted: str | None, request: str, done: str) -> str | None:
+    """Map what the extractor or the request says onto To Do, In Progress or the done status."""
+    for text in (extracted, request):
+        if text is None:
+            continue
+        lowered = text.casefold()
+        for pattern, name in (
+            (_REOPEN_WORD, "To Do"),
+            (_DONE_WORD, done),
+            (_STARTED_WORD, "In Progress"),
+        ):
+            if pattern.search(lowered):
+                return name
+    return extracted
 
 
 def _duplicate_call(
@@ -497,6 +520,5 @@ def _duplicate_call(
 _KEYED = {
     "triage": _triage_call,
     "assign": _assign_call,
-    "transition": _transition_call,
     "duplicate": _duplicate_call,
 }

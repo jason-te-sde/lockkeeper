@@ -262,3 +262,23 @@ def test_the_extractor_is_told_the_projects_statuses_and_usernames() -> None:
     assert "Projects: API, WEB" in seen.system
     assert "To Do | In Progress | Done" in seen.system
     assert "Usernames: lee" in seen.system
+
+
+@pytest.mark.parametrize(
+    ("request_text", "extracted", "status"),
+    [
+        ("WEB-43 is finished, close it", "Closed", "Done"),
+        ("WEB-43 is finished, close it", None, "Done"),
+        ("mark WEB-3 as resolved", "Resolved", "Done"),
+        ("start WEB-6", "In progress", "In Progress"),
+        ("start working on WEB-6", None, "In Progress"),
+        ("reopen WEB-3", "Open", "To Do"),
+        ("move WEB-3 to Review", "Review", "Review"),
+    ],
+)
+def test_a_transition_target_is_mapped_onto_the_workflow(
+    request_text: str, extracted: str | None, status: str
+) -> None:
+    model = RulesModel(extractor(key="WEB-3", to_status=extracted), "m", done_status="Done")
+    (call,) = turn(model, [Message("user", request_text)]).tool_calls
+    assert call.args["to_status"] == status

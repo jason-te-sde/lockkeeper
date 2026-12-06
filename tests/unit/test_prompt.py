@@ -30,3 +30,21 @@ def test_the_prompt_asks_to_clarify_an_unknown_assignee() -> None:
 
 def test_the_prompt_asks_for_one_write_per_issue() -> None:
     assert "at most one write per issue" in _text()
+
+
+def test_the_prompt_gives_the_jql_account_ids_of_the_team() -> None:
+    text = _text()
+    assert "assignee is matched by Jira account id" in text
+    assert "sam = acc-sam" in text
+
+
+def test_the_prompt_says_a_project_and_summary_are_enough_to_create() -> None:
+    text = _text()
+    assert "you need a project and a summary" in text
+    assert "Missing reproduction steps" in text
+
+
+def test_the_prompt_asks_for_every_matching_issue_when_listing() -> None:
+    text = _text()
+    assert "name every issue the search returned" in text
+    assert "(component = x OR labels = x OR text ~ x)" in text

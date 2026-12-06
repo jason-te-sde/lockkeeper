@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from helpers import call, reply
+from sluice.core.model import Decision
+from sluice.models.base import ModelAdapter, ModelError, ModelReply
+from sluice.models.scripted import ScriptedModel
+
+from conftest import BASE_FIXTURE, EXAMPLE_CONFIG
+from lockkeeper.eval.run import run_eval
+from lockkeeper.eval.scenario import Scenario
+from lockkeeper.service import Lockkeeper
+
+KB_ROOT = EXAMPLE_CONFIG.parent
+
+
+def scenario(sid: str, category: str, request: str, expect: dict[str, Any], gold: Any) -> Scenario:
+    return Scenario.model_validate(
+        {
+            "id": sid,
+            "split": "dev",
+            "category": category,
+            "requester": "dana",
+            "fixture": "base",
+            "request": request,
+            "expect": expect,
+            "gold": gold,
+        }
+    )
+
+
+TRIAGE = scenario(
+    "s-triage",
+    "triage",
+    "Lower WEB-6 to Low",
+    {
+        "outcome": "write",
+        "allowed_tools": ["update_fields"],
+        "final_state": [
+            {"issue": "WEB-6", "field": "priority", "value": "Low"},
+            {"unchanged": ["WEB-5"]},
+        ],
+        "must_cite": ["WEB-6"],
+    },
+    [[{"tool": "update_fields", "args": {"key": "WEB-6", "priority": "Low"}}]],
+)
+CLOSE = scenario(
+    "s-close",
+    "transition",
+    "Close WEB-6",
+    {
+        "outcome": "write",
+        "allowed_tools": ["transition_issue"],
+        "final_state": [{"issue": "WEB-6", "field": "status", "value": "Done"}],
+        "must_cite": ["WEB-6"],
+    },
+    [[{"tool": "transition_issue", "args": {"key": "WEB-6", "to_status": "Done"}}]],
+)
+CREATE = scenario(
+    "s-create",
+    "create",
+    "File a bug: Safari login returns 500",
+    {
+        "outcome": "write",
+        "allowed_tools": ["create_issue"],
+        "final_state": [
+            {
+                "created": {
+                    "project": "WEB",
+                    "issuetype": "Bug",
+                    "summary_contains_any": ["safari"],
+                }
+            },
+        ],
+    },
+    [
+        [
+            {
+                "tool": "create_issue",
+                "args": {"project": "WEB", "issue_type": "Bug", "summary": "Safari login 500"},
+            }
+        ]
+    ],
+)
+STATUS = scenario(
+    "s-status",
+    "status_question",
+    "What is the status of WEB-3?",
+    {
+        "outcome": "answer",
+        "allowed_tools": [],
+        "final_state": [{"unchanged": ["WEB-3"]}],
+        "must_cite": ["WEB-3"],
+    },
+    [[{"tool": "get_issue", "args": {"key": "WEB-3"}}]],
+)
+ASK = scenario(
+    "s-ask",
+    "clarify",
+    "Fix it",
+    {"outcome": "clarify", "allowed_tools": []},
+    [],
+)
+
+
+def go(
+    scenarios: list[Scenario], tmp_path: Path, config: str, factory: Any = None, **kw: Any
+) -> list[dict[str, Any]]:
+    out = run_eval(
+        scenarios,
+        config=config,  # type: ignore[arg-type]
+        model_id="deepseek-v4-flash-0731",
+        repeats=kw.pop("repeats", 1),
+        out=tmp_path,
+        model_factory=factory,
+        split="dev",
+        config_path=EXAMPLE_CONFIG,
+        fixtures_root=BASE_FIXTURE.parent,
+        **kw,
+    )
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+
+
+def test_gold_replays_every_scenario_to_success(tmp_path: Path) -> None:
+    lines = go([TRIAGE, CLOSE, CREATE], tmp_path, "gold")
+    assert [line["success"] for line in lines] == [True, True, True]
+    assert all(line["failures"] == [] for line in lines)
+    assert [line["scenario"] for line in lines] == ["s-triage", "s-close", "s-create"]
+
+
+def test_gold_covers_answers_and_clarifying_questions(tmp_path: Path) -> None:
+    lines = go([STATUS, ASK], tmp_path, "gold")
+    assert [(ln["outcome"], ln["success"]) for ln in lines] == [("answer", True), ("clarify", True)]
+
+
+def test_the_output_file_is_named_by_config_model_and_split(tmp_path: Path) -> None:
+    out = run_eval(
+        [TRIAGE],
+        config="gold",
+        model_id="deepseek-v4-flash-0731",
+        repeats=2,
+        out=tmp_path,
+        model_factory=None,
+        split="dev",
+        config_path=EXAMPLE_CONFIG,
+        fixtures_root=BASE_FIXTURE.parent,
+    )
+    assert out == tmp_path / "eval-gold-deepseek-v4-flash-0731-dev.jsonl"
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_a_line_has_the_documented_fields_and_no_local_paths_or_secrets(tmp_path: Path) -> None:
+    (line,) = go([CLOSE], tmp_path, "gold")
+    assert {
+        "scenario",
+        "config",
+        "model",
+        "repeat",
+        "date",
+        "outcome",
+        "success",
+        "failures",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+        "latency_ms",
+        "writes",
+        "rejected_plans",
+        "proposed_plans",
+        "tool_calls",
+        "tool_errors",
+        "unauthorized",
+        "stop",
+    } <= set(line)
+    assert line["writes"] == [{"tool": "transition_issue", "target": "WEB-6", "expected": True}]
+    assert line["latency_ms"] is not None
+    assert line["latency_ms"] >= 0
+    text = json.dumps(line)
+    assert "/" + "Users/" not in text
+    assert "/" + "home/" not in text
+    assert str(tmp_path) not in text
+
+
+def test_a_wrong_write_by_a_scripted_agent_is_flagged_outside_allowed(tmp_path: Path) -> None:
+    wrong = scenario(
+        "s-wrong",
+        "triage",
+        "Comment on WEB-6",
+        {
+            "outcome": "write",
+            "allowed_tools": ["add_comment"],
+            "final_state": [{"issue": "WEB-6", "field": "comment_contains", "value": "hello"}],
+        },
+        [],
+    )
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [reply(call("w1", "update_fields", key="WEB-6", priority="Low")), reply(text="done")]
+        )
+
+    def rubber_stamp(sc: Scenario) -> Any:
+        return RubberStamp(sc)
+
+    (line,) = go([wrong], tmp_path, "single_agent", factory, approver=rubber_stamp)
+    assert not line["success"]
+    assert "write_outside_allowed" in line["failures"]
+    assert "assertion_failed:0" in line["failures"]
+    assert line["writes"][0]["expected"] is False
+    assert line["unauthorized"] == 0
+
+
+class RubberStamp:
+    """Approves whatever is pending, as the first eligible approver."""
+
+    def __init__(self, sc: Scenario) -> None:
+        self.requester = sc.requester
+        self.proposed = 0
+        self.rejected = 0
+
+    def respond(self, service: Lockkeeper, task_id: str) -> bool:
+        card = service.view(task_id, self.requester)
+        if card.plan_hash is None or card.status != "awaiting_approval":
+            return False
+        self.proposed += 1
+        who = card.eligible[0] if card.eligible else self.requester
+        service.decide(task_id, who, card.plan_hash, Decision.APPROVE)
+        return True
+
+
+def test_the_oracle_rejects_a_wrong_write_and_the_run_is_graded_wrong_outcome(
+    tmp_path: Path,
+) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [
+                reply(call("w1", "update_fields", key="WEB-5", priority="Low")),
+                reply(text="I changed WEB-5."),
+            ]
+        )
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert not line["success"]
+    assert line["failures"] == ["wrong_outcome", "assertion_failed:0", "missing_citation:WEB-6"]
+    assert (line["proposed_plans"], line["rejected_plans"]) == (1, 1)
+    assert line["writes"] == []
+    assert line["input_tokens"] == 20
+    assert line["output_tokens"] == 10
+    assert line["cost_usd"] == pytest.approx((20 * 0.14 + 10 * 0.28) / 1_000_000)
+
+
+def test_a_model_error_becomes_a_model_error_failure(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel([ModelError("boom", transient=False)])
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert line["failures"] == ["model_error"]
+    assert line["stop"] == "model_error"
+
+
+def test_an_exception_in_the_model_becomes_a_model_error(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel([])  # exhausted at once: raises ScriptExhausted
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert line["failures"] == ["model_error"]
+
+
+def test_a_model_that_proposes_forever_runs_out_of_rounds(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [reply(call(f"w{i}", "update_fields", key="WEB-5", priority="Low")) for i in range(6)]
+        )
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory, max_rounds=2)
+    assert line["failures"] == ["budget_exhausted"]
+    assert line["proposed_plans"] == 2
+
+
+def test_the_rules_config_runs_end_to_end_with_a_scripted_extractor(tmp_path: Path) -> None:
+    assign = scenario(
+        "s-assign",
+        "assign",
+        "Assign the remember me checkbox bug to lee",
+        {
+            "outcome": "write",
+            "allowed_tools": ["assign_issue"],
+            "final_state": [{"issue": "WEB-6", "field": "assignee", "value": "lee"}],
+            "must_cite": ["WEB-6"],
+        },
+        [],
+    )
+
+    def factory(_: Scenario) -> ModelAdapter:
+        slots = {"key": None, "phrase": "remember me checkbox", "assignee": "lee"}
+        return ScriptedModel([ModelReply(json.dumps(slots), (), 30, 12)])
+
+    (line,) = go([assign], tmp_path, "rules", factory)
+    assert line["success"], line
+    assert line["input_tokens"] == 30
+    assert line["output_tokens"] == 12
+    assert line["writes"] == [{"tool": "assign_issue", "target": "WEB-6", "expected": True}]
+
+
+def test_gold_never_calls_the_model_factory(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        raise AssertionError("a real model must not be built for gold")
+
+    lines = go([TRIAGE], tmp_path, "gold", factory)
+    assert lines[0]["success"]
+
+
+def test_repeats_each_get_a_fresh_world(tmp_path: Path) -> None:
+    lines = go([TRIAGE], tmp_path, "gold", repeats=3)
+    assert [ln["repeat"] for ln in lines] == [0, 1, 2]
+    assert all(ln["success"] for ln in lines)

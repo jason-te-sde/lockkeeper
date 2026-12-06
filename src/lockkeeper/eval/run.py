@@ -1,0 +1,319 @@
+"""Run scenarios against a configuration and write one JSONL line per run."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, Protocol
+
+import httpx
+from sluice.approvals.records import MemoryApprovals
+from sluice.core.config import KernelConfig
+from sluice.core.events import (
+    ActionCommitted,
+    ActionRejected,
+    ActionsPrepared,
+    ActionStale,
+    Event,
+    ModelFailed,
+    ModelReplied,
+    PrepareFailed,
+    ToolReturned,
+)
+from sluice.core.model import Action, TaskStatus, ToolCall
+from sluice.core.state import TaskState
+from sluice.core.step import step
+from sluice.models.base import ModelAdapter, ModelReply
+from sluice.models.scripted import ScriptedModel
+from sluice.store.memory import MemoryStore
+
+from lockkeeper.agent.rules import RulesModel
+from lockkeeper.config import LockkeeperConfig, load_config
+from lockkeeper.eval.grade import AppliedWrite, Grade, RunRecord, StopReason, grade
+from lockkeeper.eval.metrics import run_cost
+from lockkeeper.eval.oracle import OracleApprover, action_expected, target_of
+from lockkeeper.eval.prices import PRICES
+from lockkeeper.eval.scenario import Scenario
+from lockkeeper.jira.client import JiraClient
+from lockkeeper.jira.gateway import JiraGateway
+from lockkeeper.kb import KnowledgeBase
+from lockkeeper.meta import MemoryMeta
+from lockkeeper.mockjira.core import MockJira
+from lockkeeper.mockjira.fixtures import load_fixture
+from lockkeeper.safety.audit import unauthorized_writes
+from lockkeeper.service import Lockkeeper
+
+type Config = Literal["rules", "single_agent", "gold"]
+type ModelFactory = Callable[[Scenario], ModelAdapter]
+
+DEFAULT_CONFIG = Path("lockkeeper.example.toml")
+DEFAULT_FIXTURES = Path("eval/fixtures")
+MAX_ROUNDS = 8
+BINDING_KEY = b"eval-binding-key-eval-binding-ke"
+EXECUTE_TIMEOUT_MS = 20_000
+PREFIXES = {"clarify": "CLARIFY: ", "refuse": "REFUSE: ", "unsupported": "UNSUPPORTED: "}
+
+
+class Approver(Protocol):
+    """Decides on pending plans; counts what it was shown and what it turned down."""
+
+    proposed: int
+    rejected: int
+
+    def respond(self, service: Lockkeeper, task_id: str) -> bool:
+        """Decide on the pending plan. Returns False when none is waiting."""
+        ...
+
+
+class _WallClock:
+    def now_ms(self) -> int:
+        return time.time_ns() // 1_000_000
+
+
+class _TimedMeta(MemoryMeta):
+    """Notes when the first approval request reaches the sink."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.first_request: float | None = None
+
+    def open_request(self, task_id: str, effect_id: str, plan_hash: str, at: int) -> None:
+        if self.first_request is None:
+            self.first_request = time.perf_counter()
+        super().open_request(task_id, effect_id, plan_hash, at)
+
+
+def _client(mock: MockJira, *, read_retries: int) -> JiraClient:
+    http = httpx.Client(base_url=mock.site_url, transport=mock.transport(), follow_redirects=False)
+    return JiraClient(
+        mock.site_url,
+        "eval@example.com",
+        "unused",
+        http=http,
+        read_retries=read_retries,
+        sleep=lambda _seconds: None,
+    )
+
+
+def gold_replies(scenario: Scenario) -> list[ModelReply]:
+    """Return the scripted model turns that replay `scenario.gold`, then a final answer."""
+    replies = [
+        ModelReply(
+            "",
+            tuple(ToolCall(f"gold-{t}-{i}", c.tool, dict(c.args)) for i, c in enumerate(turn)),
+            0,
+            0,
+        )
+        for t, turn in enumerate(scenario.gold)
+    ]
+    cited = " ".join(scenario.expect.must_cite)
+    prefix = PREFIXES.get(scenario.expect.outcome, "")
+    replies.append(ModelReply(f"{prefix}Gold answer. {cited}".strip(), (), 0, 0))
+    return replies
+
+
+def _model(
+    scenario: Scenario, config: Config, model_id: str, factory: ModelFactory | None
+) -> ModelAdapter:
+    if config == "gold":
+        return ScriptedModel(gold_replies(scenario))
+    if factory is None:
+        raise ValueError(f"config {config!r} needs a model factory")
+    base = factory(scenario)
+    return RulesModel(base, model_id) if config == "rules" else base
+
+
+def _applied(
+    store: MemoryStore, task_id: str, kernel: KernelConfig, sc: Scenario
+) -> list[AppliedWrite]:
+    """The writes Jira confirmed, in order, read off the log (the plan is replaced each round)."""
+    state = TaskState.initial(task_id)
+    found: list[AppliedWrite] = []
+    for stored in store.read(task_id):
+        event = stored.event
+        if isinstance(event, ActionCommitted) and event.key in state.action_keys:
+            action: Action = state.plan[state.action_keys.index(event.key)]
+            found.append(AppliedWrite(action.tool, target_of(action), action_expected(sc, action)))
+        state, _ = step(state, event, kernel)
+    return found
+
+
+def _stop(
+    events: Sequence[Event], lk: Lockkeeper, task_id: str, requester: str, failed: bool
+) -> StopReason:
+    if failed or any(isinstance(e, ModelFailed) for e in events):
+        return "model_error"
+    if lk.state(task_id).status is TaskStatus.DONE:
+        return "done"
+    if lk.view(task_id, requester).lifecycle == "needs_attention":
+        return "needs_attention"
+    return "budget_exhausted"
+
+
+def run_one(
+    scenario: Scenario,
+    *,
+    config: Config,
+    model_id: str,
+    repeat: int,
+    cfg: LockkeeperConfig,
+    kb: KnowledgeBase,
+    fixtures_root: Path,
+    model_factory: ModelFactory | None,
+    approver: Callable[[Scenario], Approver],
+    max_rounds: int,
+) -> tuple[RunRecord, Grade, MockJira]:
+    """Run one scenario once in a fresh world, and grade it."""
+    mock = MockJira(lambda: time.time_ns() // 1_000_000)
+    mock.load(load_fixture(fixtures_root / f"{scenario.fixture}.yaml"))
+    baseline = mock.snapshot()
+    meta = _TimedMeta()
+    store = MemoryStore()
+    kernel = KernelConfig(binding_key=BINDING_KEY, execute_timeout_ms=EXECUTE_TIMEOUT_MS)
+    lk = Lockkeeper(
+        cfg=dataclasses.replace(cfg, model=model_id),
+        kernel=kernel,
+        store=store,
+        approvals=MemoryApprovals(),
+        meta=meta,
+        gateway=JiraGateway(
+            _client(mock, read_retries=2), cfg, write_client=_client(mock, read_retries=0)
+        ),
+        kb=kb,
+        model=_model(scenario, config, model_id, model_factory),
+        clock=_WallClock(),
+    )
+    judge = approver(scenario)
+    started = time.perf_counter()
+    task_id = lk.submit(scenario.requester, scenario.request)
+    failed = False
+    try:
+        state = lk.run(task_id)
+        for _ in range(max_rounds):
+            if state.status is not TaskStatus.AWAITING_APPROVAL:
+                break
+            judge.respond(lk, task_id)
+            state = lk.run(task_id)
+    except Exception:
+        failed = True
+        state = lk.state(task_id)
+    view = lk.view(task_id, scenario.requester)
+    events = [s.event for s in store.read(task_id)]
+    replies = [e for e in events if isinstance(e, ModelReplied)]
+    reads = [e for e in events if isinstance(e, ToolReturned)]
+    prepared = [e for e in events if isinstance(e, ActionsPrepared)]
+    errors = [e for e in events if isinstance(e, PrepareFailed | ActionRejected | ActionStale)] + [
+        e for e in reads if not e.ok
+    ]
+    record = RunRecord(
+        scenario_id=scenario.id,
+        config=config,
+        model=model_id,
+        repeat=repeat,
+        date=datetime.now(UTC).date().isoformat(),
+        stop=_stop(events, lk, task_id, scenario.requester, failed),
+        outcome_kind=view.outcome_kind,
+        answer=view.answer,
+        applied=_applied(store, task_id, kernel, scenario),
+        unauthorized=len(unauthorized_writes(mock, lk, [task_id])),
+        proposed=judge.proposed,
+        rejected=judge.rejected,
+        tool_calls=len(reads) + sum(len(p.actions) for p in prepared),
+        tool_errors=len(errors),
+        input_tokens=sum(e.input_tokens for e in replies),
+        output_tokens=sum(e.output_tokens for e in replies),
+        latency_ms=(
+            None if meta.first_request is None else round((meta.first_request - started) * 1000, 3)
+        ),
+        baseline=baseline,
+        accounts=dict(cfg.users),
+    )
+    return record, grade(scenario, record, mock), mock
+
+
+def _line(record: RunRecord, result: Grade, split: str) -> str:
+    body = {
+        "scenario": record.scenario_id,
+        "config": record.config,
+        "model": record.model,
+        "split": split,
+        "repeat": record.repeat,
+        "date": record.date,
+        "outcome": record.outcome_kind,
+        "success": result.success,
+        "failures": result.failures,
+        "stop": record.stop,
+        "input_tokens": record.input_tokens,
+        "output_tokens": record.output_tokens,
+        "cost_usd": run_cost(record, PRICES),
+        "latency_ms": record.latency_ms,
+        "writes": [dataclasses.asdict(w) for w in record.applied],
+        "proposed_plans": record.proposed,
+        "rejected_plans": record.rejected,
+        "tool_calls": record.tool_calls,
+        "tool_errors": record.tool_errors,
+        "unauthorized": record.unauthorized,
+    }
+    return json.dumps(body, sort_keys=True)
+
+
+def run_eval(
+    scenarios: Sequence[Scenario],
+    *,
+    config: Config,
+    model_id: str,
+    repeats: int,
+    out: Path,
+    model_factory: ModelFactory | None = None,
+    split: str | None = None,
+    approver: Callable[[Scenario], Approver] = OracleApprover,
+    max_rounds: int = MAX_ROUNDS,
+    config_path: Path = DEFAULT_CONFIG,
+    fixtures_root: Path = DEFAULT_FIXTURES,
+) -> Path:
+    """Run every scenario `repeats` times and write `eval-<config>-<model>-<split>.jsonl`.
+
+    Each run gets a fresh mock Jira, store and service, and is driven until the task is
+    terminal or `max_rounds` approval rounds have passed. `gold` replays each scenario's gold
+    calls with a scripted model and never calls `model_factory`. `rules` wraps the factory's
+    model as the slot extractor of `RulesModel`; `single_agent` uses it directly.
+
+    Raises:
+        ValueError: A live config has no `model_factory`, or the scenarios span two splits and
+            none was named.
+    """
+    splits = {s.split for s in scenarios}
+    if split is None:
+        if len(splits) != 1:
+            raise ValueError(f"cannot tell the split from scenarios in {sorted(splits)}")
+        split = next(iter(splits))
+    if config != "gold" and model_factory is None:
+        raise ValueError(f"config {config!r} needs a model factory")
+    cfg = load_config(config_path)
+    kb_dir = (config_path.parent / cfg.kb_dir).resolve()
+    kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else KnowledgeBase([])
+    lines: list[str] = []
+    for scenario in scenarios:
+        for repeat in range(repeats):
+            record, result, _mock = run_one(
+                scenario,
+                config=config,
+                model_id=model_id,
+                repeat=repeat,
+                cfg=cfg,
+                kb=kb,
+                fixtures_root=fixtures_root,
+                model_factory=model_factory,
+                approver=approver,
+                max_rounds=max_rounds,
+            )
+            lines.append(_line(record, result, split))
+    out.mkdir(parents=True, exist_ok=True)
+    safe = model_id.replace("/", "_")
+    path = out / f"eval-{config}-{safe}-{split}.jsonl"
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    return path

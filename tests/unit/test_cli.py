@@ -75,9 +75,11 @@ def test_a_bad_binding_key_is_refused_with_the_reason(
         wiring.binding_key()
 
 
-def test_unfinished_subcommands_say_so(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["eval"]) == 2
-    assert "not available yet" in capsys.readouterr().err
+def test_eval_needs_a_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["eval"])
+    assert stop.value.code == 2
+    assert "run,report" in capsys.readouterr().err
 
 
 def test_mcp_server_is_delegated(monkeypatch: pytest.MonkeyPatch) -> None:

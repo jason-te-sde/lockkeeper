@@ -22,7 +22,7 @@ from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
 from lockkeeper import mcp_server
-from lockkeeper.agent.models import DemoModel
+from lockkeeper.agent.models import DemoModel, build_model
 from lockkeeper.config import ConfigError
 from lockkeeper.wiring import (
     MOCK_PORT,
@@ -58,8 +58,63 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sub.add_parser("mcp-server", help="run the stdio Jira MCP server (see its own --help)")
-    sub.add_parser("eval", help="run the evaluation")
+    _eval_parser(sub)
     return parser
+
+
+def _eval_parser(sub: Any) -> None:
+    evaluate = sub.add_parser("eval", help="run or report the offline evaluation")
+    steps = evaluate.add_subparsers(dest="eval_command", required=True)
+    run = steps.add_parser("run", help="run a split of scenarios against one configuration")
+    run.add_argument("--split", choices=("dev", "test"), required=True)
+    run.add_argument("--config", choices=("rules", "single_agent", "gold"), required=True)
+    run.add_argument("--model", required=True, help="model id")
+    run.add_argument("--repeats", type=int, default=1)
+    run.add_argument("--out", type=Path, required=True, help="directory for the results file")
+    run.add_argument("--limit", type=int, default=None, help="run only the first N scenarios")
+    run.add_argument("--scenarios-root", type=Path, default=Path("eval/scenarios"))
+    run.add_argument(
+        "--fixtures-root", type=Path, default=None, help="default: ../fixtures of the scenarios"
+    )
+    run.add_argument("--team-config", type=Path, default=None, help="team config (TOML)")
+    report = steps.add_parser("report", help="print a Markdown report of results files")
+    report.add_argument("files", nargs="+", type=Path)
+
+
+def _eval(ns: argparse.Namespace) -> int:
+    from lockkeeper.config import load_config
+    from lockkeeper.eval import report, run
+    from lockkeeper.eval.scenario import load_scenarios
+
+    if ns.eval_command == "report":
+        sys.stdout.write(report.render(ns.files))
+        return 0
+    team: Path = ns.team_config or Path(os.environ.get("LOCKKEEPER_CONFIG", run.DEFAULT_CONFIG))
+    fixtures: Path = ns.fixtures_root or ns.scenarios_root.parent / "fixtures"
+    try:
+        scenarios = load_scenarios(ns.scenarios_root, ns.split)
+        if ns.limit is not None:
+            scenarios = scenarios[: ns.limit]
+        factory: run.ModelFactory | None = None
+        if ns.config != "gold":
+            model = build_model(load_config(team))
+            factory = lambda _scenario: model  # noqa: E731
+        path = run.run_eval(
+            scenarios,
+            config=ns.config,
+            model_id=ns.model,
+            repeats=ns.repeats,
+            out=ns.out,
+            model_factory=factory,
+            split=ns.split,
+            config_path=team,
+            fixtures_root=fixtures,
+        )
+    except (ConfigError, ValueError, OSError) as exc:
+        sys.stderr.write(f"lockkeeper: {exc}\n")
+        return 2
+    sys.stdout.write(f"wrote {path}\n")
+    return 0
 
 
 def _placeholder_app() -> Starlette:
@@ -177,6 +232,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = _parser().parse_args(args)
     if ns.command == "serve":
         return _serve(ns)
+    if ns.command == "eval":
+        return _eval(ns)
     sys.stderr.write(f"lockkeeper: {ns.command} is not available yet\n")
     return 2
 

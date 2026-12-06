@@ -18,7 +18,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest -q -m "not integration and not live and not mcp"
+      - run: uv run pytest -q --ignore=tests/safety -m "not integration and not live and not mcp"
 
   safety:
     runs-on: ubuntu-latest

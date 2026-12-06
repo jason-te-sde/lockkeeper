@@ -145,14 +145,23 @@ Common rules:
     parses it as `Link(T, "inward", "A")`.
   This role assignment follows the spec's request naming and Jira's usual behaviour; the OpenAPI
   spec does not state it, so it is **not verified against a live site**.
+  The inward/outward meaning is the same in the client, these notes and the mock, but it is
+  unverified against a real site and is on the real-site spike list.
 
 ## Timeouts
 
-The 8.0 s timeout applies to each attempt, not to the whole call. A read that retries twice can
-take about 3 x 8 s + 0.5 s + 1.0 s = 25.5 s in the worst case (more if `Retry-After` sleeps are
-used, capped at 5 s each). A write is a single attempt, at most 8 s. Write paths must therefore
-use a client built with `read_retries=0` for their pre-write version read. lockkeeper's kernel
-uses `execute_timeout_ms=20_000`, so one 8 s read plus one 8 s write fits.
+`httpx.Timeout(8.0)` applies to the connect, write, read and pool phases separately, so 8 s bounds
+each phase of an attempt, not the whole attempt. Retry sleeps are bounded too:
+
+- A read that retries twice on 5xx or a transport error: 3 attempts plus 0.5 s and 1.0 s of backoff.
+- A read that retries twice on 429: 3 attempts plus two `Retry-After` sleeps, each capped at 5 s.
+- Per-attempt budget of 8 s, the worst case for a read is therefore 3 x 8 + 5 + 5 = **34 s**
+  (the 5xx path is 3 x 8 + 0.5 + 1.0 = 25.5 s).
+
+A write is a single attempt with no retry and no sleep. Write paths must use a client built with
+`read_retries=0` for their pre-write version read, so the path makes one read and one write, each
+with an 8 s per-phase budget. lockkeeper's kernel uses `execute_timeout_ms=20_000`, which that
+budget is sized to fit.
 
 ## Status mapping used by the client
 

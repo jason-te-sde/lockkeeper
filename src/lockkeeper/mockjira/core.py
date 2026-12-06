@@ -105,10 +105,10 @@ class MockResponse:
     timeout: bool = False
 
 
-def _err(status: int, *messages: str, **errors: str) -> MockResponse:
+def _err(status: int, *messages: str, errors: Mapping[str, str] | None = None) -> MockResponse:
     body: dict[str, JSON] = {
         "errorMessages": list(messages),
-        "errors": dict(errors),
+        "errors": dict(errors or {}),
         "status": status,
     }
     return MockResponse(status, body)
@@ -256,18 +256,9 @@ class MockJira:
         """An httpx transport that answers from this mock. A timeout fault raises ReadTimeout."""
 
         def handler(request: httpx.Request) -> httpx.Response:
-            try:
-                body: JSON = json.loads(request.content) if request.content else None
-            except ValueError:
-                return httpx.Response(
-                    400,
-                    json={
-                        "errorMessages": ["Request body is not valid JSON."],
-                        "errors": {},
-                        "status": 400,
-                    },
-                )
-            resp = self.handle(request.method, request.url.path, dict(request.url.params), body)
+            resp = self.handle_raw(
+                request.method, request.url.path, dict(request.url.params), request.content
+            )
             if resp.timeout:
                 raise httpx.ReadTimeout(
                     "mock Jira committed the write, then went silent", request=request
@@ -277,6 +268,19 @@ class MockJira:
             return httpx.Response(resp.status, json=resp.body, headers=resp.headers)
 
         return httpx.MockTransport(handler)
+
+    def handle_raw(
+        self, method: str, path: str, query: Mapping[str, str], raw: bytes
+    ) -> MockResponse:
+        """Parse the body and answer. A body that is not JSON is a logged 400 on writes."""
+        try:
+            body: JSON = json.loads(raw) if raw else None
+        except ValueError:
+            resp = _err(400, "Request body is not valid JSON.")
+            if method.upper() in WRITE_METHODS:
+                self._log(method.upper(), path, None, resp, self._path_key(path))
+            return resp
+        return self.handle(method, path, query, body)
 
     def handle(self, method: str, path: str, query: Mapping[str, str], body: JSON) -> MockResponse:
         """Answer one request, apply faults, and log it if it is a write."""
@@ -292,7 +296,10 @@ class MockJira:
             resp = _err(429, "Rate limit exceeded")
             resp.headers["Retry-After"] = "1"
         else:
-            resp = self._route(method, path, query, body)
+            try:
+                resp = self._route(method, path, query, body)
+            except Exception:  # a mock bug must still be logged and answered
+                resp = _err(500, "Internal server error in the mock")
             if fault is not None:
                 resp.timeout = True
         if method in WRITE_METHODS:
@@ -573,7 +580,7 @@ class MockJira:
             if required not in values and required not in errors:
                 errors[required] = message
         if errors:
-            return _err(400, **errors)
+            return _err(400, errors=errors)
         project = values["project"]
         num = self._next_num.get(project, 1)
         self._next_num[project] = num + 1
@@ -617,7 +624,7 @@ class MockJira:
             return _err(400, "Request body must be an object with a 'fields' object.")
         values, errors = self._fields(fields, _EDIT_FIELDS)
         if errors:
-            return _err(400, **errors)
+            return _err(400, errors=errors)
         for name, v in values.items():
             setattr(issue, name, v)
         self._stamp(issue)
@@ -629,7 +636,9 @@ class MockJira:
             return _err(404, _NOT_VISIBLE)
         doc = _dict(body).get("body")
         if not isinstance(doc, dict) or doc.get("type") != "doc":
-            return _err(400, body="Comment body must be an Atlassian Document Format object.")
+            return _err(
+                400, errors={"body": "Comment body must be an Atlassian Document Format object."}
+            )
         self._stamp(issue)
         self._next_comment += 1
         comment = MockComment(
@@ -661,7 +670,7 @@ class MockJira:
         if account is not None and (
             not isinstance(account, str) or account not in self._users.values()
         ):
-            return _err(400, assignee=f"User {account!r} does not exist.")
+            return _err(400, errors={"assignee": f"User {account!r} does not exist."})
         issue.assignee = account
         self._stamp(issue)
         return MockResponse(204)

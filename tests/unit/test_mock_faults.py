@@ -170,3 +170,41 @@ def test_asgi_serves_reads_and_errors(mock: MockJira) -> None:
     assert bad.status_code == 400
     assert "foo" in bad.json()["errorMessages"][0]
     assert c.get("/nope").status_code == 404
+
+
+def test_put_with_a_field_named_status_is_a_logged_400(mock: MockJira) -> None:
+    resp = mock.handle(
+        "PUT", "/rest/api/3/issue/WEB-1", {}, {"fields": {"status": {"name": "Done"}}}
+    )
+    assert resp.status == 400
+    assert isinstance(resp.body, dict)
+    assert "status" in resp.body["errors"]  # type: ignore[operator]
+    assert [(w.applied, w.issue_key) for w in mock.writes] == [(False, "WEB-1")]
+
+
+def test_a_route_that_raises_is_logged_and_answered_500(
+    mock: MockJira, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(mock, "_edit", boom)
+    mock._routes = [(m, p, boom if m == "PUT" else fn) for m, p, fn in mock._routes]  # type: ignore[misc]
+    resp = mock.handle("PUT", "/rest/api/3/issue/WEB-1", {}, {"fields": {}})
+    assert resp.status == 500
+    assert [w.applied for w in mock.writes] == [False]
+
+
+def test_invalid_json_write_is_logged_on_the_transport(mock: MockJira) -> None:
+    http = httpx.Client(transport=mock.transport())
+    resp = http.post(f"{mock.site_url}/rest/api/3/issue", content=b"{nope")
+    assert resp.status_code == 400
+    assert [(w.method, w.applied) for w in mock.writes] == [("POST", False)]
+
+
+def test_invalid_json_write_is_logged_on_asgi(mock: MockJira) -> None:
+    from starlette.testclient import TestClient
+
+    resp = TestClient(asgi_app(mock)).post("/rest/api/3/issue", content=b"{nope")
+    assert resp.status_code == 400
+    assert [(w.method, w.applied) for w in mock.writes] == [("POST", False)]

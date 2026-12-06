@@ -28,22 +28,9 @@ def asgi_app(
     """
 
     async def endpoint(request: Request) -> Response:
-        raw = await request.body()
-        try:
-            body = json.loads(raw) if raw else None
-        except ValueError:
-            return Response(
-                json.dumps(
-                    {
-                        "errorMessages": ["Request body is not valid JSON."],
-                        "errors": {},
-                        "status": 400,
-                    }
-                ),
-                status_code=400,
-                media_type="application/json",
-            )
-        resp = mock.handle(request.method, request.url.path, dict(request.query_params), body)
+        resp = mock.handle_raw(
+            request.method, request.url.path, dict(request.query_params), await request.body()
+        )
         if resp.timeout:
             await sleep(TIMEOUT_SLEEP_S)
         if resp.body is None:

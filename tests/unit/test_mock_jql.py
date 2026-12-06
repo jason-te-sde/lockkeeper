@@ -172,5 +172,40 @@ def test_scope_jql_empty_condition_includes_issues_without_labels(mock: MockJira
 
 
 def test_breakout_attempt_stays_scoped(mock: MockJira) -> None:
-    q = parse(scope_jql("project = WEB OR project = WEB", CFG))
-    assert not any(q.matches(i) for i in mock.issues.values() if i.project == "HR")
+    q = parse(scope_jql("project = WEB OR project = HR", CFG))
+    got = {i.key for i in mock.issues.values() if q.matches(i)}
+    want = {
+        i.key for i in mock.issues.values() if i.project == "WEB" and "confidential" not in i.labels
+    }
+    assert got
+    assert got == want
+
+
+def test_or_binds_looser_than_and(mock: MockJira) -> None:
+    got = expect(
+        mock,
+        "project = OPS OR project = WEB AND status = Done",
+        lambda i: i.project == "OPS" or (i.project == "WEB" and i.status == "Done"),
+    )
+    wrong = {
+        i.key for i in mock.issues.values() if i.project in ("OPS", "WEB") and i.status == "Done"
+    }
+    assert got != wrong
+
+
+def test_not_binds_tighter_than_and(mock: MockJira) -> None:
+    got = expect(
+        mock,
+        "NOT status = Done AND project = WEB",
+        lambda i: i.status != "Done" and i.project == "WEB",
+    )
+    wrong = {i.key for i in mock.issues.values() if not (i.status == "Done" and i.project == "WEB")}
+    assert got != wrong
+
+
+def test_parentheses_override_precedence(mock: MockJira) -> None:
+    expect(
+        mock,
+        "(project = OPS OR project = WEB) AND status = Done",
+        lambda i: i.project in ("OPS", "WEB") and i.status == "Done",
+    )

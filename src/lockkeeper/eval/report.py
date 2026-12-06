@@ -38,6 +38,8 @@ def _read(path: Path) -> list[Result]:
             input_tokens=d["input_tokens"],
             output_tokens=d["output_tokens"],
             latency_ms=d["latency_ms"],
+            cost_usd=d["cost_usd"],
+            error=d.get("error"),
         )
         found.append((record, Grade(d["success"], d["failures"]), d["split"]))
     return found
@@ -108,6 +110,9 @@ def render(results: Sequence[Path]) -> str:
     included, from the files, so the same files always give the same text.
     """
     rows = [row for path in results for row in _read(path)]
+    found_splits = sorted({split for _, _, split in rows})
+    if len(found_splits) > 1:
+        raise ValueError(f"results mix splits {found_splits}; report one split at a time")
     names = _labels(rows)
     groups: dict[str, list[Result]] = defaultdict(list)
     for row in rows:
@@ -146,6 +151,10 @@ def render(results: Sequence[Path]) -> str:
         "",
         "95% intervals are percentile bootstraps over scenarios (10,000 resamples, "
         "seed 20261205); repeats are averaged within a scenario first.",
+        "",
+        "Action precision counts a write as expected when its tool is allowed and its target is "
+        "named by the scenario, whatever its arguments; wrong arguments show up as a failed "
+        "assertion, not as lower precision.",
         "",
     ]
 

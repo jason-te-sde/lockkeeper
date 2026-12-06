@@ -42,6 +42,10 @@ def action_expected(scenario: Scenario, action: Action) -> bool:
     return not (action.tool == "link_issues" and other not in named)
 
 
+class NoEligibleApprover(Exception):  # noqa: N818 - name fixed by the interface
+    """A plan the scenario asked for has nobody who may approve it: a configuration error."""
+
+
 class OracleApprover:
     """Approves a plan iff every action is one the scenario asked for, else rejects it.
 
@@ -60,22 +64,21 @@ class OracleApprover:
 
         Returns:
             True when a plan was waiting and a decision was recorded, False otherwise.
+
+        Raises:
+            NoEligibleApprover: The plan is what was asked for but no user may approve it.
+            Such a plan is neither approved nor rejected, and is not counted as proposed.
         """
         requester = self._scenario.requester
         card = service.view(task_id, requester)
         if card.plan_hash is None or card.status != "awaiting_approval":
             return False
-        self.proposed += 1
         wrong = next((a for a in self._plan(service, task_id) if not self._ok(a)), None)
         if wrong is None and not card.eligible:
-            service.decide(
-                task_id, requester, card.plan_hash, Decision.REJECT, "No eligible approver"
-            )
-            self.rejected += 1
-            return True
+            raise NoEligibleApprover(f"no user may approve the plan of task {task_id}")
+        self.proposed += 1
         if wrong is None:
-            approver = card.eligible[0]
-            service.decide(task_id, approver, card.plan_hash, Decision.APPROVE)
+            service.decide(task_id, card.eligible[0], card.plan_hash, Decision.APPROVE)
             return True
         reason = f"Not what I asked for: {wrong.tool} {target_of(wrong) or '-'}"
         service.decide(task_id, requester, card.plan_hash, Decision.REJECT, reason)

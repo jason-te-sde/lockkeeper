@@ -85,3 +85,9 @@ def test_summary_with_no_writes_reports_precision_as_nan() -> None:
     s = summarize([Grade(True, [])], [run("a")], PRICES)
     assert math.isnan(s.action_precision)
     assert s.cost_per_success_usd == 0.0
+
+
+def test_a_recorded_cost_wins_over_the_price_table() -> None:
+    runs = [run("a", tokens=5, cost_usd=0.25)]
+    s = summarize([Grade(True, [])], runs, {})
+    assert s.cost_per_success_usd == 0.25

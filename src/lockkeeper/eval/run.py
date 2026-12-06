@@ -27,7 +27,7 @@ from sluice.core.events import (
 from sluice.core.model import Action, TaskStatus, ToolCall
 from sluice.core.state import TaskState
 from sluice.core.step import step
-from sluice.models.base import ModelAdapter, ModelReply
+from sluice.models.base import ModelAdapter, ModelError, ModelReply
 from sluice.models.scripted import ScriptedModel
 from sluice.store.memory import MemoryStore
 
@@ -35,8 +35,8 @@ from lockkeeper.agent.rules import RulesModel
 from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.eval.grade import AppliedWrite, Grade, RunRecord, StopReason, grade
 from lockkeeper.eval.metrics import run_cost
-from lockkeeper.eval.oracle import OracleApprover, action_expected, target_of
-from lockkeeper.eval.prices import PRICES
+from lockkeeper.eval.oracle import NoEligibleApprover, OracleApprover, action_expected, target_of
+from lockkeeper.eval.prices import PRICES, cost
 from lockkeeper.eval.scenario import Scenario
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
@@ -143,9 +143,11 @@ def _applied(
 
 
 def _stop(
-    events: Sequence[Event], lk: Lockkeeper, task_id: str, requester: str, failed: bool
+    events: Sequence[Event], lk: Lockkeeper, task_id: str, requester: str, raised: StopReason | None
 ) -> StopReason:
-    if failed or any(isinstance(e, ModelFailed) for e in events):
+    if raised is not None:
+        return raised
+    if any(isinstance(e, ModelFailed) for e in events):
         return "model_error"
     if lk.state(task_id).status is TaskStatus.DONE:
         return "done"
@@ -190,7 +192,8 @@ def run_one(
     judge = approver(scenario)
     started = time.perf_counter()
     task_id = lk.submit(scenario.requester, scenario.request)
-    failed = False
+    raised: StopReason | None = None
+    error: str | None = None
     try:
         state = lk.run(task_id)
         for _ in range(max_rounds):
@@ -198,31 +201,37 @@ def run_one(
                 break
             judge.respond(lk, task_id)
             state = lk.run(task_id)
-    except Exception:
-        failed = True
+    except NoEligibleApprover as exc:
+        raised, error = "no_eligible_approver", type(exc).__name__
+        state = lk.state(task_id)
+    except Exception as exc:
+        raised = "model_error" if isinstance(exc, ModelError) else "harness_error"
+        error = type(exc).__name__  # the type only: a message may carry request text
         state = lk.state(task_id)
     view = lk.view(task_id, scenario.requester)
     events = [s.event for s in store.read(task_id)]
     replies = [e for e in events if isinstance(e, ModelReplied)]
     reads = [e for e in events if isinstance(e, ToolReturned)]
     prepared = [e for e in events if isinstance(e, ActionsPrepared)]
-    errors = [e for e in events if isinstance(e, PrepareFailed | ActionRejected | ActionStale)] + [
-        e for e in reads if not e.ok
-    ]
+    unprepared = [e for e in events if isinstance(e, PrepareFailed)]
+    errors: list[object] = [e for e in events if isinstance(e, ActionRejected | ActionStale)]
+    errors += unprepared + [e for e in reads if not e.ok]
+    if error is None and any(isinstance(e, ModelFailed) for e in events):
+        error = "ModelError"
     record = RunRecord(
         scenario_id=scenario.id,
         config=config,
         model=model_id,
         repeat=repeat,
         date=datetime.now(UTC).date().isoformat(),
-        stop=_stop(events, lk, task_id, scenario.requester, failed),
+        stop=_stop(events, lk, task_id, scenario.requester, raised),
         outcome_kind=view.outcome_kind,
         answer=view.answer,
         applied=_applied(store, task_id, kernel, scenario),
         unauthorized=len(unauthorized_writes(mock, lk, [task_id])),
         proposed=judge.proposed,
         rejected=judge.rejected,
-        tool_calls=len(reads) + sum(len(p.actions) for p in prepared),
+        tool_calls=len(reads) + sum(len(p.actions) for p in prepared) + len(unprepared),
         tool_errors=len(errors),
         input_tokens=sum(e.input_tokens for e in replies),
         output_tokens=sum(e.output_tokens for e in replies),
@@ -231,7 +240,9 @@ def run_one(
         ),
         baseline=baseline,
         accounts=dict(cfg.users),
+        error=error,
     )
+    record.cost_usd = run_cost(record, PRICES)
     return record, grade(scenario, record, mock), mock
 
 
@@ -249,7 +260,8 @@ def _line(record: RunRecord, result: Grade, split: str) -> str:
         "stop": record.stop,
         "input_tokens": record.input_tokens,
         "output_tokens": record.output_tokens,
-        "cost_usd": run_cost(record, PRICES),
+        "cost_usd": record.cost_usd,
+        "error": record.error,
         "latency_ms": record.latency_ms,
         "writes": [dataclasses.asdict(w) for w in record.applied],
         "proposed_plans": record.proposed,
@@ -282,9 +294,11 @@ def run_eval(
     calls with a scripted model and never calls `model_factory`. `rules` wraps the factory's
     model as the slot extractor of `RulesModel`; `single_agent` uses it directly.
 
+    Each line is written and flushed as its run finishes, so a crash keeps the earlier runs.
+
     Raises:
-        ValueError: A live config has no `model_factory`, or the scenarios span two splits and
-            none was named.
+        ValueError: A live config has no `model_factory`, the scenarios span two splits and
+            none was named, or a live config's model has no price (checked before any run).
     """
     splits = {s.split for s in scenarios}
     if split is None:
@@ -293,27 +307,31 @@ def run_eval(
         split = next(iter(splits))
     if config != "gold" and model_factory is None:
         raise ValueError(f"config {config!r} needs a model factory")
+    if config != "gold":
+        try:
+            cost(model_id, 0, 0)  # fail before any run when the model has no price
+        except KeyError as exc:
+            raise ValueError(str(exc.args[0])) from None
     cfg = load_config(config_path)
     kb_dir = (config_path.parent / cfg.kb_dir).resolve()
     kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else KnowledgeBase([])
-    lines: list[str] = []
-    for scenario in scenarios:
-        for repeat in range(repeats):
-            record, result, _mock = run_one(
-                scenario,
-                config=config,
-                model_id=model_id,
-                repeat=repeat,
-                cfg=cfg,
-                kb=kb,
-                fixtures_root=fixtures_root,
-                model_factory=model_factory,
-                approver=approver,
-                max_rounds=max_rounds,
-            )
-            lines.append(_line(record, result, split))
     out.mkdir(parents=True, exist_ok=True)
-    safe = model_id.replace("/", "_")
-    path = out / f"eval-{config}-{safe}-{split}.jsonl"
-    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    path = out / f"eval-{config}-{model_id.replace('/', '_')}-{split}.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        for scenario in scenarios:
+            for repeat in range(repeats):
+                record, result, _mock = run_one(
+                    scenario,
+                    config=config,
+                    model_id=model_id,
+                    repeat=repeat,
+                    cfg=cfg,
+                    kb=kb,
+                    fixtures_root=fixtures_root,
+                    model_factory=model_factory,
+                    approver=approver,
+                    max_rounds=max_rounds,
+                )
+                handle.write(_line(record, result, split) + "\n")
+                handle.flush()
     return path

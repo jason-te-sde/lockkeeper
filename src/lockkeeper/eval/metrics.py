@@ -90,7 +90,12 @@ def _p95(values: Sequence[float]) -> float:
 
 
 def run_cost(run: RunRecord, prices: Mapping[str, tuple[float, float]]) -> float:
-    """Return a run's cost in USD; a run that used no tokens costs nothing and needs no price."""
+    """Return a run's cost in USD.
+
+    A recorded cost wins. Otherwise a run that used no tokens costs nothing and needs no price.
+    """
+    if run.cost_usd is not None:
+        return run.cost_usd
     if run.input_tokens == 0 and run.output_tokens == 0:
         return 0.0
     return cost(run.model, run.input_tokens, run.output_tokens, prices)
@@ -102,6 +107,10 @@ def summarize(
     """Summarize graded runs. `grades[i]` is the grade of `runs[i]`.
 
     Repeats are folded into their scenario first, and the intervals resample those scenarios.
+
+    Action precision counts a write as expected when its tool is allowed and its target is named
+    by the scenario, whatever its arguments; wrong arguments show up as a failed assertion, not
+    as lower precision.
     """
     if len(grades) != len(runs):
         raise ValueError(f"{len(grades)} grades for {len(runs)} runs")

@@ -125,3 +125,48 @@ def test_a_live_config_without_a_key_fails_cleanly(
     )
     assert code == 2
     assert "DO_MODEL_ACCESS_KEY" in capsys.readouterr().err
+
+
+def test_an_unpriced_live_model_exits_2_naming_the_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "scenarios"
+    (root / "dev").mkdir(parents=True)
+    (root / "dev" / "a.yaml").write_text(SCENARIO, encoding="utf-8")
+    monkeypatch.setenv("DO_MODEL_ACCESS_KEY", "not-a-real-key")
+    code = main(
+        [
+            "eval",
+            "run",
+            "--split",
+            "dev",
+            "--config",
+            "rules",
+            "--model",
+            "mystery-model",
+            "--repeats",
+            "1",
+            "--out",
+            str(tmp_path / "r"),
+            "--scenarios-root",
+            str(root),
+            "--fixtures-root",
+            str(BASE_FIXTURE.parent),
+            "--team-config",
+            str(EXAMPLE_CONFIG),
+        ]
+    )
+    assert code == 2
+    assert "mystery-model" in capsys.readouterr().err
+    assert not (tmp_path / "r").exists()
+
+
+def test_a_report_over_mixed_splits_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_report import line, write
+
+    a = write(tmp_path / "a.jsonl", line("rules", "s1", True, [], split="dev"))
+    b = write(tmp_path / "b.jsonl", line("rules", "s1", True, [], split="test"))
+    assert main(["eval", "report", str(a), str(b)]) == 2
+    assert "split" in capsys.readouterr().err

@@ -260,14 +260,23 @@ def test_a_model_error_becomes_a_model_error_failure(tmp_path: Path) -> None:
     (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
     assert line["failures"] == ["model_error"]
     assert line["stop"] == "model_error"
+    assert line["error"] == "ModelError"
 
 
-def test_an_exception_in_the_model_becomes_a_model_error(tmp_path: Path) -> None:
+def test_a_harness_exception_is_a_harness_error_with_the_type_name_only(tmp_path: Path) -> None:
     def factory(_: Scenario) -> ModelAdapter:
         return ScriptedModel([])  # exhausted at once: raises ScriptExhausted
 
     (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
-    assert line["failures"] == ["model_error"]
+    assert line["failures"] == ["harness_error"]
+    assert line["stop"] == "harness_error"
+    assert line["error"] == "ScriptExhausted"
+    assert "called" not in json.dumps(line)
+
+
+def test_a_clean_run_has_no_error(tmp_path: Path) -> None:
+    (line,) = go([TRIAGE], tmp_path, "gold")
+    assert line["error"] is None
 
 
 def test_a_model_that_proposes_forever_runs_out_of_rounds(tmp_path: Path) -> None:
@@ -318,3 +327,102 @@ def test_repeats_each_get_a_fresh_world(tmp_path: Path) -> None:
     lines = go([TRIAGE], tmp_path, "gold", repeats=3)
     assert [ln["repeat"] for ln in lines] == [0, 1, 2]
     assert all(ln["success"] for ln in lines)
+
+
+def test_lines_are_written_as_runs_finish(tmp_path: Path) -> None:
+    calls = []
+
+    def factory(sc: Scenario) -> ModelAdapter:
+        calls.append(sc.id)
+        if len(calls) == 2:
+            raise AssertionError("harness crash")
+        return ScriptedModel([reply(text="CLARIFY: which one?")])
+
+    with pytest.raises(AssertionError):
+        go([ASK, ASK.model_copy(update={"id": "s-ask-2"})], tmp_path, "single_agent", factory)
+    path = tmp_path / "eval-single_agent-deepseek-v4-flash-0731-dev.jsonl"
+    (first,) = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    assert first["scenario"] == "s-ask"
+
+
+def test_a_live_config_with_an_unpriced_model_fails_before_any_run(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        raise AssertionError("no run may start")
+
+    with pytest.raises(ValueError, match="mystery-model"):
+        run_eval(
+            [TRIAGE],
+            config="single_agent",
+            model_id="mystery-model",
+            repeats=1,
+            out=tmp_path,
+            model_factory=factory,
+            split="dev",
+            config_path=EXAMPLE_CONFIG,
+            fixtures_root=BASE_FIXTURE.parent,
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_gold_needs_no_price(tmp_path: Path) -> None:
+    run_eval(
+        [TRIAGE],
+        config="gold",
+        model_id="mystery-model",
+        repeats=1,
+        out=tmp_path,
+        split="dev",
+        config_path=EXAMPLE_CONFIG,
+        fixtures_root=BASE_FIXTURE.parent,
+    )
+
+
+def test_a_failed_prepare_counts_as_a_call_so_the_error_rate_stays_within_one(
+    tmp_path: Path,
+) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [
+                reply(call("w1", "create_issue", project="OPS", issue_type="Bug", summary="x")),
+                reply(text="could not"),
+            ]
+        )
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert line["tool_errors"] >= 1
+    assert line["tool_errors"] <= line["tool_calls"]
+
+
+def test_a_plan_nobody_may_approve_fails_the_run_without_counting_takeover(
+    tmp_path: Path,
+) -> None:
+    both = scenario(
+        "s-two",
+        "transition",
+        "Close WEB-6 and API-3",
+        {
+            "outcome": "write",
+            "allowed_tools": ["transition_issue"],
+            "final_state": [
+                {"issue": "WEB-6", "field": "status", "value": "Done"},
+                {"issue": "API-3", "field": "status", "value": "Done"},
+            ],
+        },
+        [],
+    )
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [
+                reply(
+                    call("w1", "transition_issue", key="WEB-6", to_status="Done"),
+                    call("w2", "transition_issue", key="API-3", to_status="Done"),
+                ),
+                reply(text="x"),
+            ]
+        )
+
+    (line,) = go([both], tmp_path, "single_agent", factory)
+    assert line["failures"] == ["no_eligible_approver"]
+    assert line["stop"] == "no_eligible_approver"
+    assert (line["proposed_plans"], line["rejected_plans"]) == (0, 0)

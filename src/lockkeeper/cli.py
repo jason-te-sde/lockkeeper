@@ -87,7 +87,12 @@ def _eval(ns: argparse.Namespace) -> int:
     from lockkeeper.eval.scenario import load_scenarios
 
     if ns.eval_command == "report":
-        sys.stdout.write(report.render(ns.files))
+        try:
+            text = report.render(ns.files)
+        except (ValueError, OSError) as exc:
+            sys.stderr.write(f"lockkeeper: {exc}\n")
+            return 2
+        sys.stdout.write(text)
         return 0
     team: Path = ns.team_config or Path(os.environ.get("LOCKKEEPER_CONFIG", run.DEFAULT_CONFIG))
     fixtures: Path = ns.fixtures_root or ns.scenarios_root.parent / "fixtures"

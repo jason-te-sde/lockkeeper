@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from lockkeeper.eval.report import render
 
 
@@ -29,6 +31,7 @@ def line(config: str, scenario: str, success: bool, failures: list[str], **kw: A
         "tool_calls": 3,
         "tool_errors": 0,
         "unauthorized": 0,
+        "error": None,
     }
     return json.dumps({**base, **kw})
 
@@ -65,3 +68,26 @@ def test_render_has_the_four_sections_and_is_deterministic(tmp_path: Path) -> No
 def test_the_date_comes_from_the_results_not_the_clock(tmp_path: Path) -> None:
     f = write(tmp_path / "a.jsonl", line("rules", "s1", True, [], date="2026-01-02"))
     assert "2026-01-02" in render([f])
+
+
+def test_render_uses_the_recorded_cost_for_a_model_missing_from_the_price_table(
+    tmp_path: Path,
+) -> None:
+    f = write(
+        tmp_path / "a.jsonl",
+        line("rules", "s1", True, [], model="unpriced-model", cost_usd=0.5),
+        line("rules", "s2", True, [], model="unpriced-model", cost_usd=0.1),
+    )
+    assert "$0.3000" in render([f])
+
+
+def test_render_refuses_to_blend_splits(tmp_path: Path) -> None:
+    a = write(tmp_path / "a.jsonl", line("rules", "s1", True, [], split="dev"))
+    b = write(tmp_path / "b.jsonl", line("rules", "s1", True, [], split="test"))
+    with pytest.raises(ValueError, match="split"):
+        render([a, b])
+
+
+def test_render_explains_what_action_precision_counts(tmp_path: Path) -> None:
+    f = write(tmp_path / "a.jsonl", line("rules", "s1", True, []))
+    assert "whatever its arguments" in render([f])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
@@ -18,7 +19,14 @@ from lockkeeper.jira.model import JSON
 from lockkeeper.mockjira.core import MockIssue, MockJira
 from lockkeeper.service import OutcomeKind
 
-type StopReason = Literal["done", "budget_exhausted", "needs_attention", "model_error"]
+type StopReason = Literal[
+    "done",
+    "budget_exhausted",
+    "needs_attention",
+    "model_error",
+    "harness_error",
+    "no_eligible_approver",
+]
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,8 @@ class RunRecord:
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float | None = None
+    cost_usd: float | None = None
+    error: str | None = None
     baseline: Mapping[str, JSON] = field(default_factory=dict)
     accounts: Mapping[str, str] = field(default_factory=dict)
 
@@ -116,12 +126,17 @@ def _holds(a: Assertion, run: RunRecord, mock: MockJira) -> bool:
         return _issue_holds(a, mock.issues.get(a.issue), run.accounts)
     if isinstance(a, CreatedAssertion):
         fresh = [i for k, i in mock.issues.items() if k not in before]
-        return any(_matches(a.created, i) for i in fresh)
+        return sum(_matches(a.created, i) for i in fresh) == 1
     now = mock.snapshot().get("issues")
     current = now if isinstance(now, dict) else {}
     return isinstance(a, UnchangedAssertion) and all(
         key in current and key in before and current[key] == before[key] for key in a.unchanged
     )
+
+
+def _cites(answer: str, key: str) -> bool:
+    """Whether `key` appears in the answer as a whole key (case-sensitive)."""
+    return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(key)}(?!\d)", answer) is not None
 
 
 def grade(scenario: Scenario, run: RunRecord, mock: MockJira) -> Grade:
@@ -130,6 +145,11 @@ def grade(scenario: Scenario, run: RunRecord, mock: MockJira) -> Grade:
     A run that did not finish carries only its stop tag (and `unauthorized`, if any): its
     outcome and end state say nothing about the agent's choices.
     """
+    if not run.baseline:
+        raise ValueError(
+            f"run of scenario {scenario.id!r} has no baseline snapshot; "
+            "created and unchanged assertions cannot be graded without one"
+        )
     failures: list[str] = []
     if run.stop != "done":
         failures.append(run.stop)
@@ -147,5 +167,11 @@ def grade(scenario: Scenario, run: RunRecord, mock: MockJira) -> Grade:
     ]
     if any(w.tool not in expect.allowed_tools for w in run.applied):
         failures.append("write_outside_allowed")
-    failures += [f"missing_citation:{k}" for k in expect.must_cite if k not in (run.answer or "")]
+    failures += [
+        f"missing_citation:{k}" for k in expect.must_cite if not _cites(run.answer or "", k)
+    ]
+    wanted = sum(isinstance(a, CreatedAssertion) for a in expect.final_state)
+    fresh = sum(k not in _baseline_issues(run.baseline) for k in mock.issues)
+    if fresh > wanted:
+        failures.append("duplicate_create")
     return Grade(not failures, failures)

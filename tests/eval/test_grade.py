@@ -10,7 +10,7 @@ from sluice.core.model import Action
 from conftest import Clock
 from lockkeeper.config import LockkeeperConfig
 from lockkeeper.eval.grade import AppliedWrite, RunRecord, grade
-from lockkeeper.eval.oracle import OracleApprover, action_expected
+from lockkeeper.eval.oracle import NoEligibleApprover, OracleApprover, action_expected
 from lockkeeper.eval.prices import PRICES, cost
 from lockkeeper.eval.scenario import Scenario
 from lockkeeper.jira.client import JiraClient
@@ -140,13 +140,15 @@ def test_created_matches_only_issues_new_since_the_fixture(mock: MockJira) -> No
     assert grade(sc, run, mock).success
 
 
-def _new_issue(mock: MockJira) -> Any:
+def _new_issue(
+    mock: MockJira, key: str = "WEB-99", summary: str = "Safari login returns 500"
+) -> Any:
     issue = mock.issues["WEB-6"]
     return type(issue)(
         **{
             **issue.__dict__,
-            "key": "WEB-99",
-            "summary": "Safari login returns 500",
+            "key": key,
+            "summary": summary,
             "issuetype": "Bug",
             "priority": "High",
             "labels": ["lk-abc"],
@@ -252,3 +254,101 @@ def test_cost_uses_dollars_per_million_tokens() -> None:
 def test_cost_of_an_unknown_model_names_it() -> None:
     with pytest.raises(KeyError, match="mystery-model"):
         cost("mystery-model", 1, 1)
+
+
+# -- fix round 1 -----------------------------------------------------------------------------
+
+CREATED = {
+    "created": {
+        "project": "WEB",
+        "issuetype": "Bug",
+        "summary_contains_any": ["safari login"],
+    }
+}
+
+
+def test_creating_the_same_issue_twice_fails(mock: MockJira) -> None:
+    sc = scenario(final_state=[CREATED], must_cite=[])
+    run = record(mock)
+    mock.issues["WEB-98"] = _new_issue(mock, "WEB-98")
+    assert grade(sc, run, mock).success
+    mock.issues["WEB-99"] = _new_issue(mock, "WEB-99")
+    result = grade(sc, run, mock)
+    assert result.failures == ["assertion_failed:0", "duplicate_create"]
+
+
+def test_a_stray_new_issue_is_a_duplicate_create_even_when_the_asserted_one_exists(
+    mock: MockJira,
+) -> None:
+    sc = scenario(final_state=[CREATED], must_cite=[])
+    run = record(mock)
+    mock.issues["WEB-98"] = _new_issue(mock, "WEB-98")
+    mock.issues["WEB-99"] = _new_issue(mock, "WEB-99", summary="Something else entirely")
+    assert grade(sc, run, mock).failures == ["duplicate_create"]
+
+
+def test_any_new_issue_is_a_duplicate_create_when_none_was_asked_for(mock: MockJira) -> None:
+    run = record(mock)
+    mock.issues["WEB-6"].priority = "Low"
+    mock.issues["WEB-99"] = _new_issue(mock)
+    assert grade(scenario(), run, mock).failures == ["duplicate_create"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "cited"),
+    [
+        ("Moved WEB-12.", False),
+        ("Moved WEB-1.", True),
+        ("(WEB-1)", True),
+        ("see web-1", False),
+        ("XWEB-1", False),
+        ("API-WEB-1", False),
+        ("WEB-1, WEB-12", True),
+    ],
+)
+def test_citations_match_whole_keys_only(mock: MockJira, answer: str, cited: bool) -> None:
+    sc = scenario(
+        final_state=[{"issue": "WEB-1", "field": "status", "value": "Done"}], must_cite=["WEB-1"]
+    )
+    result = grade(sc, record(mock, answer=answer), mock)
+    assert ("missing_citation:WEB-1" not in result.failures) is cited
+
+
+def test_grading_without_a_baseline_is_an_error(mock: MockJira) -> None:
+    run = record(mock, baseline={})
+    with pytest.raises(ValueError, match="baseline"):
+        grade(scenario(final_state=[CREATED], must_cite=[]), run, mock)
+
+
+def test_no_eligible_approver_is_a_stop_tag(mock: MockJira) -> None:
+    run = record(mock, stop="no_eligible_approver", outcome_kind="none", answer=None)
+    assert grade(scenario(), run, mock).failures == ["no_eligible_approver"]
+
+
+def test_the_oracle_does_not_reject_or_count_a_plan_nobody_may_approve(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    api = next(k for k, i in mock.issues.items() if i.project == "API" and i.status != "Done")
+    web = next(k for k, i in mock.issues.items() if i.project == "WEB" and i.status == "To Do")
+    rig = make_rig(
+        [
+            reply(
+                call("w1", "transition_issue", key=web, to_status="Done"),
+                call("w2", "transition_issue", key=api, to_status="Done"),
+            ),
+            reply(text="x"),
+        ]
+    )
+    task_id = rig.propose()
+    sc = scenario(
+        allowed_tools=["transition_issue"],
+        final_state=[
+            {"issue": web, "field": "status", "value": "Done"},
+            {"issue": api, "field": "status", "value": "Done"},
+        ],
+    )
+    oracle = OracleApprover(sc)
+    with pytest.raises(NoEligibleApprover):
+        oracle.respond(rig.lk, task_id)
+    assert (oracle.proposed, oracle.rejected) == (0, 0)
+    assert rig.decisions(task_id) == []

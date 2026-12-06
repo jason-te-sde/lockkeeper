@@ -15,7 +15,7 @@ export type ActionView = {
 };
 
 export type Step = { at: number; kind: string; text: string };
-export type TimelineEntry = { at: number; label: string };
+export type TimelineEntry = { at: number; label: string; text: string | null };
 export type Feedback = {
   task_id: string;
   user: string;

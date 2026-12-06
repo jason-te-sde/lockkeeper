@@ -178,7 +178,7 @@ export default function TaskPage() {
         </button>
       )}
 
-      <Timeline entries={view.timeline} />
+      <Timeline entries={view.timeline} siteUrl={me.site_url} projects={me.projects} />
 
       {RATABLE.has(view.lifecycle) && view.requester === me.username && (
         <FeedbackForm

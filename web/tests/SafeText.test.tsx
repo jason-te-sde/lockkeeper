@@ -51,4 +51,13 @@ describe("SafeText", () => {
     render(<SafeText text="nothing here" siteUrl={SITE} projects={PROJECTS} />);
     expect(screen.getByText("nothing here")).toBeInTheDocument();
   });
+
+  it("links a key of a project whose configured key has an underscore", () => {
+    const { container } = render(
+      <SafeText text="see MY_APP-12 now" siteUrl={SITE} projects={["MY_APP"]} />,
+    );
+    expect(container.querySelector("a")?.getAttribute("href")).toBe(
+      "https://mock.atlassian.net/browse/MY_APP-12",
+    );
+  });
 });

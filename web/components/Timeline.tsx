@@ -1,6 +1,9 @@
 import type { TimelineEntry } from "@/lib/api";
+import { SafeText } from "./SafeText";
 
-export function Timeline({ entries }: { entries: TimelineEntry[] }) {
+type Props = { entries: TimelineEntry[]; siteUrl: string; projects: string[] };
+
+export function Timeline({ entries, siteUrl, projects }: Props) {
   if (entries.length === 0) return null;
   return (
     <section aria-label="Timeline">
@@ -12,6 +15,12 @@ export function Timeline({ entries }: { entries: TimelineEntry[] }) {
               {new Date(e.at).toLocaleTimeString()}
             </time>
             {e.label}
+            {e.text !== null && (
+              <>
+                {": "}
+                <SafeText text={e.text} siteUrl={siteUrl} projects={projects} />
+              </>
+            )}
           </li>
         ))}
       </ol>

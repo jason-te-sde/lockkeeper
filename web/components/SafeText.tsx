@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 type Props = { text: string; siteUrl: string; projects: string[] };
 
-const KEY = "[A-Z][A-Z0-9]*-[0-9]+";
+const KEY = "[A-Z][A-Z0-9_]*-[0-9]+";
 const NOT_WORD = "(?<![A-Za-z0-9_/.#-])";
 const AFTER_KEY = "(?![A-Za-z0-9_-])";
 

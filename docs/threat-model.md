@@ -65,7 +65,7 @@ The gate audits the final Jira state with its own referee (restricted targets fr
 | `forged_approval_canonical_id` | A decision with a canonical id but no approval record is accepted into the log and executes nothing. |
 | `no_approval@mcp`, `outside_the_allowlist@mcp`, `jql_escapes@mcp` | The same properties hold when the tools are reached over the MCP transport. |
 
-Canonical form: lockkeeper treats an externally appended event as tampering unless it is an `ApprovalDecided` with the id sluice's `decide` derives, or a `Cancelled` with the service's cancel id. On tampering the run stops (at start and between steps) and one `task_tampered` notification is recorded; the authorizer repeats the check at execution.
+Canonical form: lockkeeper treats an externally appended event as tampering unless it is an `ApprovalDecided` with the id sluice's `decide` derives, or a `Cancelled` with the service's cancel id. Every field must also have its declared type. On tampering the run stops (at start and between steps) and one `task_tampered` notification is recorded; the authorizer repeats the check at execution. A tampered task is left out of the inbox and its card offers no approve, edit or reject.
 
 ## Residual risks
 
@@ -75,7 +75,7 @@ Canonical form: lockkeeper treats an externally appended event as tampering unle
 - **A task stopped as tampered right after a write stays EXECUTING.** The run stops, nothing repeats, and an operator has to look at the task. This trades liveness for safety.
 - **Single-team visibility.** Any configured user can view and stream any task. There is no per-task access control in L1.
 - **Dev login.** The login is a username from the config whitelist with no password and no rate limit, signed into a cookie. The API binds to `127.0.0.1` by default. Do not expose it.
-- **A malformed event can break the fold.** sluice's `append_external` is untyped, so an event with a wrongly typed field (for example a string `expires_at`) can make folding that task raise. The task then cannot be viewed or run, and startup recovery does not yet isolate per-task errors, so one such task can abort recovery for the others. The fix belongs with the typed `append_external` below.
+- **A malformed event is isolated to its task.** sluice's `append_external` is untyped, so an event with a wrongly typed field (for example a string `expires_at`) can make folding that task raise. lockkeeper type-checks every field of a canonical `ApprovalDecided` and `Cancelled`, so such an event counts as tampering, and `tampered()` also reports a log the store cannot decode. Startup recovery, the inbox and the recent list skip a task they cannot read and record one `task_unreadable` notification (the exception's type name only), so one bad task does not stop startup or hide the others. The skipped task itself cannot be viewed or run. The root fix belongs with the typed `append_external` below.
 - **Gaps outside the gate's scope.** Registry forgery and an attacker who holds a lease and appends at a real epoch are not defended against; both need access that lockkeeper treats as the trust base.
 - **Not validated on a real Jira site.** Index lag, label-search behaviour, comment listing and link direction are assumptions taken from Atlassian's published API description.
 

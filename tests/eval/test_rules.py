@@ -236,7 +236,7 @@ def test_a_rejected_write_is_reported_not_retried() -> None:
         ],
     )
     assert final.tool_calls == ()
-    assert final.text.startswith("I could not make this change")
+    assert final.text == "I could not make this change (WEB-6): rejected by dana: no"
 
 
 def test_a_lowercase_key_in_the_request_fills_an_empty_key_slot() -> None:
@@ -282,3 +282,11 @@ def test_a_transition_target_is_mapped_onto_the_workflow(
     model = RulesModel(extractor(key="WEB-3", to_status=extracted), "m", done_status="Done")
     (call,) = turn(model, [Message("user", request_text)]).tool_calls
     assert call.args["to_status"] == status
+
+
+def test_a_successful_create_reports_the_new_key_without_stray_punctuation() -> None:
+    model = RulesModel(extractor(project="WEB", issue_type="Bug", summary="Login 500"), "m")
+    request = "file a bug: Login 500"
+    first = turn(model, [Message("user", request)])
+    final = turn(model, [Message("user", request), assistant(first), tool(first, "WEB-61")])
+    assert final.text == "Done: created Bug (WEB-61)"

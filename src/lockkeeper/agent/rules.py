@@ -143,6 +143,7 @@ _ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
 _HIT = re.compile(r"^([A-Z][A-Z0-9_]+-\d+) \[", re.MULTILINE)
 _STATE = "rules"
 _MAX_LISTED = 3
+_MAX_REASON = 200
 
 
 def route(request: str) -> str | None:
@@ -375,8 +376,10 @@ class RulesModel:
             touched += _ISSUE_KEY.findall(message.content)
         keys = list(dict.fromkeys(touched))
         cited = f" ({', '.join(keys)})" if keys else ""
-        if not results or any(m.is_error for m in results):
-            return ModelReply(f"I could not make this change: {state['done']}{cited}", (), 0, 0)
+        failed = next((m for m in results if m.is_error), None)
+        if not results or failed is not None:
+            reason = " ".join(failed.content.split())[:_MAX_REASON] if failed else "no result"
+            return ModelReply(f"I could not make this change{cited}: {reason}", (), 0, 0)
         return ModelReply(f"Done: {state['done']}{cited}", (), 0, 0)
 
     def _with_status(
@@ -419,7 +422,7 @@ class RulesModel:
             created = _create_call(turn, slots)
             if isinstance(created, str):
                 return ModelReply(created, (), 0, 0)
-            call, state["done"] = created, f"created {slots.get('issue_type') or 'Task'}."
+            call, state["done"] = created, f"created {slots.get('issue_type') or 'Task'}"
         else:
             if intent == "transition":
                 keyed = self._with_status(turn, keys["key"], slots, state["request"])
@@ -479,7 +482,7 @@ def _triage_call(
         args["duedate"] = due
     if len(args) == 1:
         return f"CLARIFY: what should I change on {key}?"
-    return _call(turn, "update_fields", **args), "updated the fields."
+    return _call(turn, "update_fields", **args), "updated the fields"
 
 
 def _assign_call(
@@ -488,7 +491,7 @@ def _assign_call(
     who = _text(slots.get("assignee"))
     if who is None:
         return f"CLARIFY: who should {keys['key']} be assigned to?"
-    return _call(turn, "assign_issue", key=keys["key"], assignee=who), f"assigned to {who}."
+    return _call(turn, "assign_issue", key=keys["key"], assignee=who), f"assigned to {who}"
 
 
 def _status(extracted: str | None, request: str, done: str) -> str | None:
@@ -514,7 +517,7 @@ def _duplicate_call(
     call = _call(
         turn, "link_issues", from_key=keys["key"], to_key=keys["of"], link_type="Duplicate"
     )
-    return call, f"linked {keys['key']} as a duplicate of {keys['of']}."
+    return call, f"linked {keys['key']} as a duplicate of {keys['of']}"
 
 
 _KEYED = {

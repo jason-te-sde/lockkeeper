@@ -247,8 +247,12 @@ def test_action_expected_allows_any_project_for_create_only() -> None:
 
 
 def test_cost_uses_dollars_per_million_tokens() -> None:
-    assert PRICES == {"deepseek-v4-flash-0731": (0.14, 0.28)}
+    assert PRICES == {
+        "deepseek-v4-flash-0731": (0.14, 0.28),
+        "deepseek-v4-pro-0813": (1.32, 3.96),
+    }
     assert cost("deepseek-v4-flash-0731", 1_000_000, 1_000_000) == pytest.approx(0.42)
+    assert cost("deepseek-v4-pro-0813", 1_000_000, 1_000_000) == pytest.approx(5.28)
 
 
 def test_cost_of_an_unknown_model_names_it() -> None:

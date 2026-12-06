@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 PRICES: dict[str, tuple[float, float]] = {
     "deepseek-v4-flash-0731": (0.14, 0.28),
+    "deepseek-v4-pro-0813": (1.32, 3.96),
 }
 
 _PER_MILLION = 1_000_000

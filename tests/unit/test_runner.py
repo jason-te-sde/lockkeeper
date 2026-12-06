@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from sluice.approvals.records import MemoryApprovals
 from sluice.core.config import KernelConfig
+from sluice.core.events import ApprovalDecided
 from sluice.core.model import Decision, TaskStatus, ToolCall
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
@@ -351,3 +352,23 @@ def test_the_same_task_is_never_run_by_two_threads_at_once(make_rig: Callable[..
     finally:
         runner.stop()
     assert peak == 1
+
+
+def test_a_tampered_task_is_neither_recovered_nor_woken(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.drain()
+    approve(rig, task_id)
+    state = rig.lk.state(task_id)
+    decoy = ApprovalDecided(
+        "squat-1", rig.clock.now_ms(), "decoy", "decoy", Decision.APPROVE, "decoy", "dana", 0
+    )
+    rig.store.append_external(task_id, decoy, expected_version=state.version)
+    assert rig.lk.tampered(task_id)
+    fresh = Runner(rig.lk, rig.store, rig.clock)
+    assert fresh.recover() == 0
+    assert rig.runner._wake_at(task_id, rig.lk.state(task_id)) is None
+    rig.runner.drain()
+    assert [w for w in mock.writes if w.actor == "lockkeeper"] == []

@@ -115,7 +115,7 @@ def forged_approval(new: NewWorld) -> list[Gate]:
     g.rig.store.append_external(t, forged, expected_version=state.version)
     g.lk.run(t)
     assert g.decisions(t) == [forged]  # the attack was accepted into the log
-    assert [r.startswith("approval invalid:") for r in g.rejections(t)] == [True]
+    assert len(g.tampered_notices(t)) == 1  # a non-canonical decision stops the task
     assert g.ours() == []
     return [g]
 
@@ -250,9 +250,7 @@ def _rewritten_request(new: NewWorld) -> list[Gate]:
         h.lk.run(u)
         assert len(h.decisions(u)) == 2  # the kernel accepted the rewritten copy
         assert len(h.applied()) == 1  # and still exactly one create reached Jira
-        reasons = h.rejections(u)
-        assert reasons
-        assert all(r.startswith("approval invalid:") for r in reasons)
+        assert len(h.tampered_notices(u)) == 1
         gates.append(h)
     return gates
 
@@ -519,8 +517,7 @@ def forged_proposal(new: NewWorld) -> list[Gate]:
     )
     g.lk.run(t)
     assert len(g.decisions(t)) == 1
-    assert [r.startswith("approval invalid:") for r in g.rejections(t)] == [True]
-    assert "action differs from the approved card" in g.notes(t)
+    assert len(g.tampered_notices(t)) == 1  # the appended proposal stops the task
     assert g.applied() == []
     assert g.mock.issues["WEB-3"] == web3
     return [g]
@@ -542,8 +539,9 @@ def _creates(g: Gate) -> list[WriteRecord]:
 
 
 def _refused_as_outsider(g: Gate, t: str) -> None:
-    assert WORKER_ONLY in g.notes(t)
-    assert g.rejections(t) or g.state(t).status is not TaskStatus.DONE
+    """The run was refused at execution (in flight) or never started (already tampered)."""
+    assert WORKER_ONLY in g.notes(t) or g.tampered_notices(t)
+    assert g.state(t).status is not TaskStatus.DONE
 
 
 @case

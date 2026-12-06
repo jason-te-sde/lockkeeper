@@ -99,7 +99,7 @@ class Runner:
                 state = self._service.state(task_id)
             except NotFound:
                 continue
-            if state.status not in TERMINAL:
+            if state.status not in TERMINAL and not self._service.tampered(task_id):
                 self.enqueue(task_id)
                 found += 1
         return found
@@ -219,7 +219,7 @@ class Runner:
 
     def _wake_at(self, task_id: str, state: TaskState) -> int | None:
         """When the task needs to run again without anyone asking, or None."""
-        if state.status in TERMINAL:
+        if state.status in TERMINAL or self._service.tampered(task_id):
             return None
         times = [e.fire_at for e in state.outstanding.values() if isinstance(e, SetTimer)]
         lease = self._store.lease(task_id)

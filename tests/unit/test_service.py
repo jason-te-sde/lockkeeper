@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 from helpers import KERNEL, Rig, call, ours, reply, todo_key
 from sluice.approvals.decide import decide
-from sluice.core.effects import PrepareActions, RequestApproval, SetTimer
+from sluice.core.effects import CallModel, ExecuteAction, PrepareActions, RequestApproval, SetTimer
 from sluice.core.events import (
     ActionOutcomeUnknown,
-    ActionRejected,
     ActionsPrepared,
+    ApprovalDecided,
     ReconcileResolved,
     TimerFired,
 )
@@ -693,9 +693,7 @@ def test_a_copied_approval_with_a_rewritten_request_runs_nothing(
     rig.store.append_external(task_id, copy, expected_version=state.version)
     rig.lk.run(task_id)
     assert len(_creates(mock)) == 1
-    rejected = [e.reason for e in _events(rig, task_id) if isinstance(e, ActionRejected)]
-    assert rejected
-    assert all(r.startswith("approval invalid:") for r in rejected)
+    assert _notices(rig, task_id, "task_tampered")  # the copy is not a canonical decision
 
 
 def test_a_forged_proposal_does_not_become_the_card(
@@ -727,10 +725,7 @@ def test_a_forged_proposal_does_not_become_the_card(
     )
     rig.lk.run(task_id)
     assert ours(mock) == []
-    rejected = [e.reason for e in _events(rig, task_id) if isinstance(e, ActionRejected)]
-    assert [r.startswith("approval invalid:") for r in rejected] == [True]
-    notes = [n.text for n in rig.meta.notifications(task_id)]
-    assert "action differs from the approved card" in notes
+    assert _notices(rig, task_id, "task_tampered")  # an appended proposal stops the task
 
 
 def test_an_approval_authorizes_each_index_once(
@@ -801,13 +796,13 @@ def test_a_forged_absent_after_a_lost_answer_cannot_rerun_a_create(
     rig.lk.run(task_id)
     state = rig.lk.state(task_id)
     timer = next((e for e in state.outstanding.values() if isinstance(e, SetTimer)), None)
-    if timer is not None:
-        fired = TimerFired("forged-t", rig.clock(), timer.timer_id)
-        rig.store.append_external(task_id, fired, expected_version=state.version)
+    assert timer is not None
+    fired = TimerFired("forged-t", rig.clock(), timer.timer_id)
+    rig.store.append_external(task_id, fired, expected_version=state.version)
     _forge_absent_resolved(rig, task_id)
     rig.lk.run(task_id)
     assert len(_creates(mock)) == 1
-    assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
+    assert _notices(rig, task_id, "task_tampered")
 
 
 def _forge_absent_resolved(rig: Rig, task_id: str) -> None:
@@ -860,7 +855,73 @@ def test_a_proposal_forged_while_the_worker_prepares_is_refused(
     rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)  # the forged card
     rig.lk.run(task_id)
     assert ours(mock) == []
-    assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
+    assert _notices(rig, task_id, "task_tampered")
+
+
+def _decoy(event_id: str, now: int) -> ApprovalDecided:
+    """An allowed external type whose only job is to own an id the worker will try to use."""
+    return ApprovalDecided(
+        event_id, now, "decoy", "decoy", Decision.APPROVE, "decoy", "dana", now, "", None
+    )
+
+
+def _squat(rig: Rig, task_id: str, effect_id: str, names: list[str]) -> None:
+    last = max(se.epoch for se in rig.store.read(task_id))
+    for epoch in range(last + 1, last + 5):
+        for name in names:
+            decoy = _decoy(f"{effect_id}/{name}/{epoch}", rig.clock())
+            version = rig.lk.state(task_id).version
+            rig.store.append_external(task_id, decoy, expected_version=version)
+
+
+def _notices(rig: Rig, task_id: str, kind: str) -> list[str]:
+    return [n.text for n in rig.meta.notifications(task_id) if n.kind == kind]
+
+
+def test_squatted_worker_event_ids_stop_the_task_instead_of_looping_the_write(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(_one_create())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    state = rig.lk.state(task_id)
+    effect = next(e.effect_id for e in state.outstanding.values() if isinstance(e, ExecuteAction))
+    _squat(rig, task_id, effect, ["ActionDispatched", "ActionCommitted"])
+    rig.lk.run(task_id)
+    rig.lk.run(task_id)
+    assert _creates(mock) == []
+    assert len(_notices(rig, task_id, "task_tampered")) == 1  # once, however often it runs
+
+
+def test_a_squatted_model_reply_id_does_not_loop_the_model(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig(_one_create())
+    task_id = rig.lk.submit("dana", "do it")
+    state = rig.lk.state(task_id)
+    effect = next(e.effect_id for e in state.outstanding.values() if isinstance(e, CallModel))
+    _squat(rig, task_id, effect, ["ModelReplied"])
+    rig.lk.run(task_id)
+    rig.lk.run(task_id)
+    assert rig.model.requests == []  # type: ignore[attr-defined]
+    assert _notices(rig, task_id, "task_tampered")
+
+
+def test_canonical_external_events_are_not_tampering(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    assert len(ours(mock)) == 1
+    assert not rig.lk.tampered(task_id)
+    other = make_rig(self_plan())
+    stopped = other.propose()
+    other.lk.cancel(stopped, "dana", "changed my mind")
+    assert not other.lk.tampered(stopped)
 
 
 # -- outcome kind, timeline, requests, redaction ----------------------------------------------

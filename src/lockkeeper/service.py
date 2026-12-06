@@ -81,6 +81,8 @@ PREFIXES: dict[str, OutcomeKind] = {
 REDACTED = "[restricted issue]"
 CANCEL_ATTEMPTS = 5
 WORKER_ONLY = "the task log holds an event that only a worker may write"
+TAMPERED = "the task log holds an event that no honest caller writes; the task was stopped"
+APPROVAL_ID = re.compile(r"apr_[0-9a-f]{24}")
 
 
 class NotAllowed(Exception):  # noqa: N818 - name fixed by the interface
@@ -297,6 +299,13 @@ class Lockkeeper:
             NotFound: No such task.
         """
         meta = self._meta_of(task_id)
+        if self.tampered(task_id):
+            # The log holds an event no honest caller writes. A worker could be tricked into
+            # repeating a model call or a write (see `_canonical_external`), so none runs.
+            self._meta.add_notification(
+                f"{task_id}:tampered", task_id, "task_tampered", TAMPERED, self._now()
+            )
+            return self._load(task_id)[2]
         sinks = _Sinks(self._meta, self._clock, self._redact_for)
         with self._registry() as registry:
             worker = Worker(
@@ -314,6 +323,23 @@ class Lockkeeper:
                 hook=self._hook,
             )
             return worker.run(task_id)
+
+    def tampered(self, task_id: str) -> bool:
+        """Whether the task's log holds an externally appended event in a non-canonical form.
+
+        Only a human decision and a cancellation are appended from outside a worker, each
+        with the id lockkeeper and sluice give it. Anything else, by type or by id, is
+        tampering: an outsider could own the id a worker is about to use (a worker treats a
+        duplicate id as its own stored event) and so keep it from ever recording progress.
+        """
+        try:
+            stored = self._store.read(task_id)
+        except TaskNotFound:
+            return False
+        return any(
+            st.epoch == EXTERNAL_EPOCH and not _canonical_external(task_id, st.event)
+            for st in stored
+        )
 
     def _authorizer(self, task_id: str, requester: str) -> Callable[[str, Action], bool]:
         """Build the worker's execution-time check.
@@ -346,19 +372,8 @@ class Lockkeeper:
         return authorize
 
     def _outsider_event(self, task_id: str) -> str | None:
-        """Refuse when anyone but a worker appended an event only a worker may write.
-
-        The store marks events appended from outside a worker with the external epoch. Only a
-        decision and a cancellation are written that way, so any other external event (a
-        forged proposal, an outcome or a reconcile answer) means the log cannot be trusted to
-        say what was approved, run or left undone.
-        """
-        for stored in self._store.read(task_id):
-            if stored.epoch == EXTERNAL_EPOCH and not isinstance(
-                stored.event, ApprovalDecided | Cancelled
-            ):
-                return WORKER_ONLY
-        return None
+        """Refuse while the log holds a non-canonical external event (see `tampered`)."""
+        return WORKER_ONLY if self.tampered(task_id) else None
 
     def _refusal(
         self,
@@ -756,6 +771,16 @@ class Lockkeeper:
                 )
             )
         return out
+
+
+def _canonical_external(task_id: str, event: Event) -> bool:
+    """Whether an externally appended event has the type and id its honest writer gives it."""
+    if isinstance(event, ApprovalDecided):
+        return (
+            APPROVAL_ID.fullmatch(event.approval_id) is not None
+            and event.event_id == f"{event.approval_id}:{event.decision.value}"
+        )
+    return isinstance(event, Cancelled) and event.event_id == f"{task_id}:cancelled"
 
 
 def _grant(

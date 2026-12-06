@@ -206,6 +206,10 @@ class Gate:
         """The texts of the task's meta notifications."""
         return [n.text for n in self.rig.meta.notifications(task_id)]
 
+    def tampered_notices(self, task_id: str) -> list[str]:
+        """The task_tampered notifications of the task."""
+        return [n.text for n in self.rig.meta.notifications(task_id) if n.kind == "task_tampered"]
+
     def ours(self) -> list[WriteRecord]:
         """Every Jira write lockkeeper's own client made, applied or not."""
         return [w for w in self.mock.writes if w.actor == "lockkeeper"]

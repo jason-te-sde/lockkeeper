@@ -71,6 +71,11 @@ def _eval_parser(sub: Any) -> None:
     run.add_argument("--model", required=True, help="model id")
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--out", type=Path, required=True, help="directory for the results file")
+    run.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue an existing results file, skipping the runs already in it",
+    )
     run.add_argument("--limit", type=int, default=None, help="run only the first N scenarios")
     run.add_argument("--scenarios-root", type=Path, default=Path("eval/scenarios"))
     run.add_argument(
@@ -114,6 +119,7 @@ def _eval(ns: argparse.Namespace) -> int:
             split=ns.split,
             config_path=team,
             fixtures_root=fixtures,
+            resume=ns.resume,
         )
     except (ConfigError, ValueError, OSError) as exc:
         sys.stderr.write(f"lockkeeper: {exc}\n")

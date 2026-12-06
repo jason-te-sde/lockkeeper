@@ -170,3 +170,27 @@ def test_a_report_over_mixed_splits_exits_2(
     b = write(tmp_path / "b.jsonl", line("rules", "s1", True, [], split="test"))
     assert main(["eval", "report", str(a), str(b)]) == 2
     assert "split" in capsys.readouterr().err
+
+
+def _gold_argv(root: Path, out: Path, *extra: str) -> list[str]:
+    return [
+        "eval", "run", "--split", "dev", "--config", "gold", "--model", "m", "--repeats", "1",
+        "--out", str(out), "--scenarios-root", str(root),
+        "--fixtures-root", str(BASE_FIXTURE.parent), "--team-config", str(EXAMPLE_CONFIG),
+        *extra,
+    ]  # fmt: skip
+
+
+def test_a_second_run_refuses_to_overwrite_unless_resumed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "scenarios"
+    (root / "dev").mkdir(parents=True)
+    (root / "dev" / "a.yaml").write_text(SCENARIO, encoding="utf-8")
+    out = tmp_path / "results"
+    assert main(_gold_argv(root, out)) == 0
+    capsys.readouterr()
+    assert main(_gold_argv(root, out)) == 2
+    assert "--resume" in capsys.readouterr().err
+    assert main(_gold_argv(root, out, "--resume")) == 0
+    assert len((out / "eval-gold-m-dev.jsonl").read_text(encoding="utf-8").splitlines()) == 1

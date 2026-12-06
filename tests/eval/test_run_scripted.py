@@ -426,3 +426,42 @@ def test_a_plan_nobody_may_approve_fails_the_run_without_counting_takeover(
     assert line["failures"] == ["no_eligible_approver"]
     assert line["stop"] == "no_eligible_approver"
     assert (line["proposed_plans"], line["rejected_plans"]) == (0, 0)
+
+
+# -- results file: no silent overwrite, resume ------------------------------------------------
+
+
+def test_an_existing_results_file_is_never_overwritten(tmp_path: Path) -> None:
+    go([TRIAGE], tmp_path, "gold")
+    path = tmp_path / "eval-gold-deepseek-v4-flash-0731-dev.jsonl"
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="--resume"):
+        go([TRIAGE], tmp_path, "gold")
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_resume_skips_finished_pairs_and_appends_the_rest(tmp_path: Path) -> None:
+    first = go([TRIAGE], tmp_path, "gold", repeats=2)
+    assert [ln["repeat"] for ln in first] == [0, 1]
+    lines = go([TRIAGE, CLOSE], tmp_path, "gold", repeats=3, resume=True)
+    assert [(ln["scenario"], ln["repeat"]) for ln in lines] == [
+        ("s-triage", 0),
+        ("s-triage", 1),
+        ("s-triage", 2),
+        ("s-close", 0),
+        ("s-close", 1),
+        ("s-close", 2),
+    ]
+    assert lines[:2] == first
+
+
+def test_resume_without_a_file_just_starts(tmp_path: Path) -> None:
+    assert len(go([TRIAGE], tmp_path, "gold", resume=True)) == 1
+
+
+def test_resume_mends_a_results_file_cut_off_mid_line(tmp_path: Path) -> None:
+    go([TRIAGE], tmp_path, "gold")
+    path = tmp_path / "eval-gold-deepseek-v4-flash-0731-dev.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + '{"scenario": "s-clo', encoding="utf-8")
+    lines = go([TRIAGE, CLOSE], tmp_path, "gold", resume=True)
+    assert [ln["scenario"] for ln in lines] == ["s-triage", "s-close"]

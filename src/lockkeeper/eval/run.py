@@ -273,6 +273,23 @@ def _line(record: RunRecord, result: Grade, split: str) -> str:
     return json.dumps(body, sort_keys=True)
 
 
+def _finished(path: Path) -> set[tuple[str, int]]:
+    """The (scenario, repeat) pairs in a results file; a torn last line is cut off the file."""
+    if not path.exists():
+        return set()
+    kept: list[str] = []
+    found: set[tuple[str, int]] = set()
+    for text in path.read_text(encoding="utf-8").splitlines():
+        try:
+            body = json.loads(text)
+            found.add((str(body["scenario"]), int(body["repeat"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+        kept.append(text)
+    path.write_text("".join(f"{text}\n" for text in kept), encoding="utf-8")
+    return found
+
+
 def run_eval(
     scenarios: Sequence[Scenario],
     *,
@@ -286,6 +303,7 @@ def run_eval(
     max_rounds: int = MAX_ROUNDS,
     config_path: Path = DEFAULT_CONFIG,
     fixtures_root: Path = DEFAULT_FIXTURES,
+    resume: bool = False,
 ) -> Path:
     """Run every scenario `repeats` times and write `eval-<config>-<model>-<split>.jsonl`.
 
@@ -296,9 +314,14 @@ def run_eval(
 
     Each line is written and flushed as its run finishes, so a crash keeps the earlier runs.
 
+    An existing results file is never overwritten. With `resume`, the (scenario, repeat) pairs
+    already in it are skipped and the rest are appended; a last line cut off by a crash is
+    dropped first.
+
     Raises:
         ValueError: A live config has no `model_factory`, the scenarios span two splits and
-            none was named, or a live config's model has no price (checked before any run).
+            none was named, a live config's model has no price (checked before any run), or
+            the results file exists and `resume` is not set.
     """
     splits = {s.split for s in scenarios}
     if split is None:
@@ -315,11 +338,18 @@ def run_eval(
     cfg = load_config(config_path)
     kb_dir = (config_path.parent / cfg.kb_dir).resolve()
     kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else KnowledgeBase([])
-    out.mkdir(parents=True, exist_ok=True)
     path = out / f"eval-{config}-{model_id.replace('/', '_')}-{split}.jsonl"
-    with path.open("w", encoding="utf-8") as handle:
+    if path.exists() and not resume:
+        raise ValueError(
+            f"{path.name} already exists; pass --resume to continue it, or remove it to start over"
+        )
+    done = _finished(path) if resume else set()
+    out.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
         for scenario in scenarios:
             for repeat in range(repeats):
+                if (scenario.id, repeat) in done:
+                    continue
                 record, result, _mock = run_one(
                     scenario,
                     config=config,

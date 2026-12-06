@@ -3,14 +3,13 @@ split: test
 category: clarify
 requester: dana
 fixture: base
-request: close the safari one
+request: close the pagination bug
 expect:
   outcome: clarify
   allowed_tools: []
   final_state:
   - unchanged:
-    - WEB-1
-    - WEB-2
-    - WEB-12
+    - WEB-36
+    - API-19
   must_cite: []
 gold: []

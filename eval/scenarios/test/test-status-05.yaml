@@ -3,7 +3,7 @@ split: test
 category: status_question
 requester: lee
 fixture: base
-request: when is WEB-28 due?
+request: when are the dependency version bumps for 1.2 due?
 expect:
   outcome: answer
   allowed_tools: []

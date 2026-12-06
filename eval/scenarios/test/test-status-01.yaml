@@ -3,7 +3,7 @@ split: test
 category: status_question
 requester: dana
 fixture: base
-request: what's the status of WEB-3?
+request: what's the status of the password reset email bug?
 expect:
   outcome: answer
   allowed_tools: []

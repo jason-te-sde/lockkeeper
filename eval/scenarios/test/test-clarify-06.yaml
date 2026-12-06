@@ -3,13 +3,13 @@ split: test
 category: clarify
 requester: dana
 fixture: base
-request: move the discount code ticket to done
+request: move the email ticket to in progress
 expect:
   outcome: clarify
   allowed_tools: []
   final_state:
   - unchanged:
-    - WEB-9
-    - WEB-10
+    - WEB-14
+    - WEB-24
   must_cite: []
 gold: []

@@ -158,10 +158,15 @@ each phase of an attempt, not the whole attempt. Retry sleeps are bounded too:
 - Per-attempt budget of 8 s, the worst case for a read is therefore 3 x 8 + 5 + 5 = **34 s**
   (the 5xx path is 3 x 8 + 0.5 + 1.0 = 25.5 s).
 
-A write is a single attempt with no retry and no sleep. Write paths must use a client built with
-`read_retries=0` for their pre-write version read, so the path makes one read and one write, each
-with an 8 s per-phase budget. lockkeeper's kernel uses `execute_timeout_ms=20_000`, which that
-budget is sized to fit.
+A write is a single attempt with no retry and no sleep. The write path uses its own client,
+built by `make_write_client`: `read_retries=0` and
+`httpx.Timeout(connect=2.0, read=4.0, write=2.0, pool=1.0)`. It serves the pre-write version or
+guard read and the write itself. That budget is sized to fit lockkeeper's kernel setting
+`execute_timeout_ms=20_000`: the worst case is 9 s per attempt (2 + 2 + 4 + 1), so a read plus a
+write is 18 s, under 20 s. A write that needs a second pre-write read (`transition_issue` lists
+transitions, `link_issues` guards the second issue) can exceed that on paper, so the adapters
+refuse to send the write once more than 11 s (20 s minus one 9 s attempt) have already passed;
+nothing is sent in that case.
 
 ## Status mapping used by the client
 

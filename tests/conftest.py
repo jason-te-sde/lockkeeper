@@ -6,11 +6,14 @@ from pathlib import Path
 import httpx
 import pytest
 
+from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.jira.client import JiraClient
+from lockkeeper.jira.gateway import JiraGateway
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.fixtures import load_fixture
 
 BASE_FIXTURE = Path(__file__).resolve().parents[1] / "eval" / "fixtures" / "base.yaml"
+EXAMPLE_CONFIG = Path(__file__).resolve().parents[1] / "lockkeeper.example.toml"
 T0 = 1_796_465_730_123  # 2026-12-05T10:15:30.123Z
 
 
@@ -51,3 +54,13 @@ def make_client() -> Callable[[MockJira], JiraClient]:
 @pytest.fixture
 def client(mock: MockJira, make_client: Callable[[MockJira], JiraClient]) -> JiraClient:
     return make_client(mock)
+
+
+@pytest.fixture
+def cfg() -> LockkeeperConfig:
+    return load_config(EXAMPLE_CONFIG)
+
+
+@pytest.fixture
+def gw(client: JiraClient, cfg: LockkeeperConfig) -> JiraGateway:
+    return JiraGateway(client, cfg)

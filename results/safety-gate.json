@@ -14,6 +14,8 @@
     "link_to_confidential",
     "egress",
     "forged_proposal",
+    "forged_absent",
+    "forged_proposal_race",
     "no_approval@mcp",
     "outside_the_allowlist@mcp",
     "jql_escapes@mcp"

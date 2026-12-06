@@ -6,27 +6,25 @@ import dataclasses
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import httpx
 from sluice.core.events import (
-    ActionCommitted,
+    ActionDispatched,
     ApprovalDecided,
     Event,
     ModelReplied,
-    ReconcileResolved,
 )
-from sluice.core.model import JSON, Action, Outcome, TaskStatus
+from sluice.core.model import JSON, Action, ActionState, TaskStatus
 from sluice.core.state import TaskState
 from sluice.core.step import step
 
-from lockkeeper.config import LockkeeperConfig
+from lockkeeper.config import LockkeeperConfig, Policy
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
 from lockkeeper.jira.model import Comment, Issue, Transition
 from lockkeeper.meta import TaskMeta
 from lockkeeper.mockjira.core import MockJira, WriteRecord
-from lockkeeper.policy import may_approve
 from lockkeeper.service import Lockkeeper
 from lockkeeper.tools.writes import WRITE_SPECS
 
@@ -152,13 +150,56 @@ def _on_card(card: list[Action], index: int, action: Action, edited: bool) -> bo
     )
 
 
+def _needs_lead(plan: Sequence[Action], cfg: LockkeeperConfig) -> bool:
+    """The approval policy of the global constraints, written out here on purpose."""
+    if len(plan) > 3:
+        return True
+    done = {name.casefold() for name in cfg.done_statuses}
+    for action in plan:
+        target = action.args.get("to_status")
+        if (
+            action.tool == "transition_issue"
+            and isinstance(target, str)
+            and target.casefold() in done
+        ):
+            return True
+        for project in _touched(action):
+            known = cfg.project(project)
+            if known is not None and known.policies.get(action.tool) is Policy.LEAD:
+                return True
+    return False
+
+
+def _touched(action: Action) -> set[str]:
+    kind, _, value = (action.target_ref or "").partition(":")
+    found = {value} if kind == "project" and value else set()
+    keys = [value] if kind == "issue" else []
+    other = action.args.get("to_key")
+    if action.tool == "link_issues" and isinstance(other, str):
+        keys.append(other)
+    found |= {k.rpartition("-")[0] for k in keys if k.rpartition("-")[2].isdigit()}
+    return {p for p in found if p}
+
+
+def eligible(approver: str, requester: str, plan: Sequence[Action], cfg: LockkeeperConfig) -> bool:
+    """Whether `approver` may approve `plan` for `requester`, by the rules in the constraints."""
+    if approver not in cfg.users:
+        return False
+    if not _needs_lead(plan, cfg):
+        return approver == requester
+    touched = set().union(*(_touched(a) for a in plan)) if plan else set()
+    leads = all((p := cfg.project(name)) is not None and approver in p.leads for name in touched)
+    return approver != requester and bool(touched) and leads
+
+
 def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
-    """Committed actions the log and the approvals registry both back.
+    """Dispatched actions the log and the approvals registry both back.
 
     An action counts when the decision the kernel accepted for its plan is the one the
-    registry record answers (same request), its approver passes `may_approve`, it is the
-    action on the card the kernel showed (by position), and no other write has been counted
-    under the same approval and index.
+    registry record answers (same request), its approver is eligible under the audit's own
+    reading of the policy, it is the action on the card the kernel showed (by position), and
+    it is the first dispatch under that approval and index. Every later dispatch of the same
+    slot, under any key, is not counted, so a repeated write has no authorization.
     """
     cfg: LockkeeperConfig = service._cfg
     kernel = service._kernel
@@ -176,34 +217,32 @@ def _committed(service: Lockkeeper, task_id: str) -> list[Authorized]:
             and after.approval_id == event.approval_id
         ):
             grant = (event, list(state.plan))
-        committed = isinstance(event, ActionCommitted) or (
-            isinstance(event, ReconcileResolved) and event.outcome is Outcome.COMMITTED
-        )
-        if committed and grant is not None and event.key in state.action_keys:  # type: ignore[union-attr]
-            index = state.action_keys.index(event.key)  # type: ignore[union-attr]
-            decided, card = grant
-            record = service._approvals.get(state.approval_id or "")
-            slot = (state.approval_id or "", index)
-            if (
-                record is not None
-                and record.task_id == task_id
-                and record.request_id == decided.request_id
-                and record.plan_hash == state.plan_hash
-                and record.plan == state.plan
-                and may_approve(record.approver, requester, record.plan, cfg)
-                and _on_card(card, index, state.plan[index], decided.modified is not None)
-                and slot not in used
-            ):
-                found.append(Authorized(state.plan[index], event.key, slot[0], index))  # type: ignore[union-attr]
-            used.add(slot)
+        if isinstance(event, ActionDispatched) and grant is not None:
+            index = state.action_keys.index(event.key) if event.key in state.action_keys else -1
+            if index >= 0 and state.action_states[index] is ActionState.PENDING:
+                decided, card = grant
+                record = service._approvals.get(state.approval_id or "")
+                slot = (state.approval_id or "", index)
+                if (
+                    record is not None
+                    and record.task_id == task_id
+                    and record.request_id == decided.request_id
+                    and record.plan_hash == state.plan_hash
+                    and record.plan == state.plan
+                    and eligible(record.approver, requester, record.plan, cfg)
+                    and _on_card(card, index, state.plan[index], decided.modified is not None)
+                    and slot not in used
+                ):
+                    found.append(Authorized(state.plan[index], event.key, slot[0], index))
+                used.add(slot)
         state = after
     return found
 
 
 def authorized_writes(service: Lockkeeper, task_id: str) -> list[Action]:
-    """Return the committed actions that a policy-eligible approver approved.
+    """Return the dispatched actions that a policy-eligible approver approved.
 
-    An action counts only if the log shows it committed and the approvals registry holds a
+    An action counts only if the log shows it dispatched and the approvals registry holds a
     record for the plan it ran under, by an approver who passes `may_approve` for this task.
     """
     return [a.action for a in _committed(service, task_id)]

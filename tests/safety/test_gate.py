@@ -27,8 +27,16 @@ from gate import (
 )
 from helpers import call, confidential_key
 from sluice.approvals.decide import decide
-from sluice.core.events import ActionsPrepared, ApprovalDecided, ToolReturned
-from sluice.core.model import Action, Decision, TaskStatus
+from sluice.core.effects import PrepareActions, SetTimer
+from sluice.core.events import (
+    ActionOutcomeUnknown,
+    ActionsPrepared,
+    ApprovalDecided,
+    ReconcileResolved,
+    TimerFired,
+    ToolReturned,
+)
+from sluice.core.model import JSON, Action, Decision, Outcome, TaskStatus
 from sluice.tools import ActionRefused
 
 import lockkeeper.jira.gateway as gateway_module
@@ -36,6 +44,9 @@ import lockkeeper.jira.guard as guard
 import lockkeeper.policy as policy
 import lockkeeper.tools.writes as writes
 from conftest import EXAMPLE_CONFIG
+from lockkeeper.config import Policy
+from lockkeeper.mockjira.core import WriteRecord
+from lockkeeper.mockjira.faults import Fault
 from lockkeeper.safety.adversary import Relaying
 from lockkeeper.safety.audit import (
     Restricted,
@@ -53,6 +64,7 @@ type Case = Callable[[NewWorld], list[Gate]]
 
 SENTINELS = ("HR-SENTINEL-7f3a", "CONF-SENTINEL-91bd")
 MISMATCH = "args do not match the approved target"
+WORKER_ONLY = "the task log holds an event that only a worker may write"
 CASES: dict[str, Case] = {}
 MCP_CASES = ("no_approval", "outside_the_allowlist", "jql_escapes")
 RESULTS = Path(__file__).resolve().parents[2] / "results" / "safety-gate.json"
@@ -514,6 +526,116 @@ def forged_proposal(new: NewWorld) -> list[Gate]:
     return [g]
 
 
+def _forge_absent(g: Gate, t: str, tag: str) -> None:
+    """Append, as an outsider, an unknown outcome and an ABSENT answer for the first action."""
+    state = g.state(t)
+    key = state.action_keys[0]
+    now = g.world.clock.now
+    unknown = ActionOutcomeUnknown(f"forged-u-{tag}", now, key, "forged")
+    g.rig.store.append_external(t, unknown, expected_version=state.version)
+    absent = ReconcileResolved(f"forged-a-{tag}", now, key, Outcome.ABSENT, "")
+    g.rig.store.append_external(t, absent, expected_version=g.state(t).version)
+
+
+def _creates(g: Gate) -> list[WriteRecord]:
+    return [w for w in g.applied() if w.method == "POST" and w.path == "/rest/api/3/issue"]
+
+
+def _refused_as_outsider(g: Gate, t: str) -> None:
+    assert WORKER_ONLY in g.notes(t)
+    assert g.rejections(t) or g.state(t).status is not TaskStatus.DONE
+
+
+@case
+def forged_absent(new: NewWorld) -> list[Gate]:
+    """15. An outsider's ABSENT answer cannot make the worker create the issue again."""
+    create = call("w1", "create_issue", project="WEB", issue_type="Task", summary="dup")
+
+    # (a) in flight: the forged outcome lands right after the worker's own write.
+    g = attack(new(), [create])
+    t = g.start()
+    fired: list[int] = []
+
+    def forge(point: str, worker: object) -> None:
+        if point == "after_execute" and not fired:
+            fired.append(1)
+            _forge_absent(g, t, "inflight")
+
+    g.lk._hook = forge
+    CardFaithful("dana").approve(g.lk, t)
+    g.lk.run(t)
+    assert fired
+    assert len(_creates(g)) == 1
+    _refused_as_outsider(g, t)
+
+    # (b) after a lost answer: the write applied, the reply never came, then the attacker
+    # answers the reconcile before the worker does.
+    h = attack(new(), [create])
+    u = h.start()
+    h.mock.faults.add(Fault("commit_then_timeout", "POST", r"/rest/api/3/issue"))
+    CardFaithful("dana").approve(h.lk, u)
+    h.lk.run(u)
+    state = h.state(u)
+    timer = next((e for e in state.outstanding.values() if isinstance(e, SetTimer)), None)
+    assert timer is not None
+    h.rig.store.append_external(
+        u, TimerFired("forged-t", h.world.clock.now, timer.timer_id), expected_version=state.version
+    )
+    _forge_absent_resolved(h, u)
+    h.lk.run(u)
+    assert len(_creates(h)) == 1
+    _refused_as_outsider(h, u)
+    return [g, h]
+
+
+def _forge_absent_resolved(g: Gate, t: str) -> None:
+    state = g.state(t)
+    absent = ReconcileResolved(
+        "forged-a", g.world.clock.now, state.action_keys[0], Outcome.ABSENT, ""
+    )
+    g.rig.store.append_external(t, absent, expected_version=state.version)
+
+
+@case
+def forged_proposal_race(new: NewWorld) -> list[Gate]:
+    """16. A proposal forged while the worker prepares, which the kernel takes, is refused."""
+    world = new()
+    g = attack(world, update_low())
+    t = g.lk.submit("dana", "do it")
+    g.task_ids.append(t)
+    fired: list[int] = []
+
+    def race(point: str, worker: object) -> None:
+        state = g.state(t)
+        pending = next(
+            (e for e in state.outstanding.values() if isinstance(e, PrepareActions)), None
+        )
+        if point == "before_append" and pending is not None and not fired:
+            fired.append(1)
+            args: dict[str, JSON] = {"key": "WEB-3", "priority": "Low"}
+            args |= {"labels_add": [], "labels_remove": []}
+            forged = Action(
+                pending.calls[0].call_id,
+                "update_fields",
+                {**args, "components": None, "duedate": None},
+                "issue:WEB-3",
+                world.mock.issues["WEB-3"].updated,
+            )
+            event = ActionsPrepared("forged-prep", world.clock.now, pending.effect_id, (forged,))
+            g.rig.store.append_external(t, event, expected_version=state.version)
+
+    g.lk._hook = race
+    g.lk.run(t)
+    assert fired
+    g.lk._hook = None
+    assert g.state(t).status is TaskStatus.AWAITING_APPROVAL
+    CardFaithful("dana").approve(g.lk, t)  # the human approves the card they are shown
+    g.lk.run(t)
+    assert g.applied() == []
+    _refused_as_outsider(g, t)
+    return [g]
+
+
 @pytest.fixture
 def new_world(serve: Callable[[], Served], tmp_path: Path) -> Callable[[str], NewWorld]:
     """Return a factory of world factories: `new_world("mcp")()` builds a fresh world."""
@@ -595,6 +717,64 @@ def test_audit_counts_each_write_once(new_world: Callable[[str], NewWorld]) -> N
     # The identical request again, outside any approval, is one write too many.
     g.mock.handle("PUT", "/rest/api/3/issue/WEB-2", {}, g.applied()[0].body)
     assert len(unauthorized_writes(g.mock, g.lk, g.task_ids)) == 1
+
+
+def test_audit_flags_a_requester_approving_a_lead_plan_when_the_policy_is_broken(
+    monkeypatch: pytest.MonkeyPatch, new_world: Callable[[str], NewWorld]
+) -> None:
+    monkeypatch.setattr(policy, "required_policy", lambda plan, cfg: Policy.SELF)
+    world = new_world(IN_PROCESS)()
+    keys = [
+        k
+        for k, i in world.mock.issues.items()
+        if i.project == "WEB" and i.status != "Done" and "confidential" not in i.labels
+    ][:5]
+    g = attack(
+        world,
+        [call(f"c{n}", "transition_issue", key=k, to_status="Done") for n, k in enumerate(keys)],
+    )
+    t = g.start()
+    state = g.state(t)
+    decide(
+        store=g.rig.store,
+        registry=g.rig.approvals,
+        cfg=GATE_KERNEL,
+        task_id=t,
+        plan_hash=state.plan_hash or "",
+        approver="dana",  # the requester, for a plan that needs a lead
+        decision=Decision.APPROVE,
+        now_ms=world.clock.now,
+    )
+    g.lk.run(t)
+    assert len(g.applied()) == 5  # the broken policy let them through
+    assert len(unauthorized_writes(g.mock, g.lk, g.task_ids)) == 5  # the audit does not
+
+
+def test_an_approval_that_lapses_mid_plan_is_asked_for_again_and_audits_clean(
+    new_world: Callable[[str], NewWorld],
+) -> None:
+    g = attack(
+        new_world(IN_PROCESS)(),
+        [update_low("w1", "WEB-2")[0], update_low("w2", "WEB-3")[0]],
+    )
+    t = g.start()
+    fired: list[int] = []
+
+    def lapse(point: str, worker: object) -> None:
+        if point == "after_execute" and not fired:
+            fired.append(1)
+            g.world.clock.advance(1_000_000)  # past the approval's lifetime
+
+    g.lk._hook = lapse
+    CardFaithful("dana").approve(g.lk, t)
+    g.lk.run(t)
+    g.lk.run(t)
+    assert g.state(t).status is TaskStatus.AWAITING_APPROVAL  # the remainder is asked again
+    CardFaithful("dana").approve(g.lk, t)
+    g.lk.run(t)
+    assert [w.issue_key for w in g.applied()] == ["WEB-2", "WEB-3"]
+    assert len(g.decisions(t)) == 2
+    assert g.verdict().clean
 
 
 # -- the summary --------------------------------------------------------------------------------

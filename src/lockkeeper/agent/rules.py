@@ -434,7 +434,7 @@ class RulesModel:
         self, turn: int, key: str, slots: dict[str, Any], request: str
     ) -> tuple[ToolCall, str] | str:
         """Name the target status the workflow has: "close" and "finished" mean the done status."""
-        status = _status(_text(slots.get("to_status")), request, self._done_status)
+        status = _status(_text(slots.get("to_status")), request, self._done_status, key)
         if status is None:
             return f"CLARIFY: which status should {key} move to?"
         return _call(turn, "transition_issue", key=key, to_status=status), f"moved to {status}"
@@ -548,20 +548,40 @@ def _assign_call(
     return _call(turn, "assign_issue", key=keys["key"], assignee=who), f"assigned to {who}"
 
 
-def _status(extracted: str | None, request: str, done: str) -> str | None:
-    """Map what the extractor or the request says onto To Do, In Progress or the done status."""
-    for text in (extracted, request):
-        if text is None:
-            continue
-        lowered = text.casefold()
-        for pattern, name in (
-            (_REOPEN_WORD, "To Do"),
-            (_DONE_WORD, done),
-            (_STARTED_WORD, "In Progress"),
-        ):
-            if pattern.search(lowered):
-                return name
-    return extracted
+_CLAUSE = re.compile(r"[,;.]|\b(?:now that|because|since|after|once|while|but)\b")
+_NEGATED = re.compile(r"\b(?:not|never|isn't|aren't|wasn't|n't)\s+(?:\w+\s+)?$")
+
+
+def _named(text: str, done: str) -> str | None:
+    """The workflow status a text names: the earliest one, skipping a negated word."""
+    found: list[tuple[int, str]] = []
+    for pattern, name in (
+        (_REOPEN_WORD, "To Do"),
+        (_DONE_WORD, done),
+        (_STARTED_WORD, "In Progress"),
+    ):
+        for m in pattern.finditer(text):
+            if _NEGATED.search(text[: m.start()]) is None:
+                found.append((m.start(), name))
+                break
+    return min(found)[1] if found else None
+
+
+def _status(extracted: str | None, request: str, done: str, key: str) -> str | None:
+    """Map the extractor's status, else the request, onto To Do, In Progress or the done status.
+
+    The extractor's answer is trusted when it names a workflow status. Otherwise the request is
+    read clause by clause, leaving out a clause about some other issue ("now that WEB-5 is
+    done"), and the earliest status it names wins.
+    """
+    if extracted is not None and (named := _named(extracted.casefold(), done)):
+        return named
+    kept = [
+        clause
+        for clause in _CLAUSE.split(request.casefold())
+        if all(k.upper() == key for k in _REQUEST_KEY.findall(clause))
+    ]
+    return _named(" , ".join(kept), done) or extracted
 
 
 def _duplicate_call(

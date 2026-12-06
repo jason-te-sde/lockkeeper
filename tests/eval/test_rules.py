@@ -267,11 +267,11 @@ def test_the_extractor_is_told_the_projects_statuses_and_usernames() -> None:
 @pytest.mark.parametrize(
     ("request_text", "extracted", "status"),
     [
-        ("WEB-43 is finished, close it", "Closed", "Done"),
-        ("WEB-43 is finished, close it", None, "Done"),
+        ("WEB-3 is finished, close it", "Closed", "Done"),
+        ("WEB-3 is finished, close it", None, "Done"),
         ("mark WEB-3 as resolved", "Resolved", "Done"),
-        ("start WEB-6", "In progress", "In Progress"),
-        ("start working on WEB-6", None, "In Progress"),
+        ("start WEB-3", "In progress", "In Progress"),
+        ("start working on WEB-3", None, "In Progress"),
         ("reopen WEB-3", "Open", "To Do"),
         ("move WEB-3 to Review", "Review", "Review"),
     ],
@@ -360,3 +360,22 @@ def test_only_a_duplicate_word_or_a_bare_same_as_routes_to_duplicate(
     request_text: str, intent: str | None
 ) -> None:
     assert route(request_text) == intent
+
+
+@pytest.mark.parametrize(
+    ("request_text", "extracted", "status"),
+    [
+        ("start WEB-3 now that WEB-5 is done", None, "In Progress"),
+        ("WEB-5 is done, so start WEB-3", None, "In Progress"),
+        ("move WEB-3 to in progress, the bug is not fixed", None, "In Progress"),
+        ("move WEB-3 to in progress, the bug is not fixed", "In Progress", "In Progress"),
+        ("start WEB-3 now that WEB-5 is done", "In Progress", "In Progress"),
+        ("close WEB-3", "To Do", "To Do"),
+    ],
+)
+def test_a_stray_status_word_does_not_override_the_target(
+    request_text: str, extracted: str | None, status: str
+) -> None:
+    model = RulesModel(extractor(key="WEB-3", to_status=extracted), "m", done_status="Done")
+    (call,) = turn(model, [Message("user", request_text)]).tool_calls
+    assert call.args["to_status"] == status

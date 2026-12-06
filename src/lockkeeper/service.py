@@ -490,9 +490,13 @@ class Lockkeeper:
         plan_hash: str,
         decision: Decision,
         reason: str = "",
-        modified: Sequence[Action] | None = None,
+        modified: Sequence[Action] | Callable[[list[Action]], Sequence[Action]] | None = None,
     ) -> TaskView:
         """Record an approval or a rejection.
+
+        `modified` may be a function from the proposed plan to the edited plan. It runs only
+        after the plan hash and the approver's authority are checked, so an unauthorized caller
+        learns nothing about the plan from its errors.
 
         Raises:
             NotFound: No such task.
@@ -513,7 +517,8 @@ class Lockkeeper:
         if modified is not None:
             if decision is not Decision.APPROVE:
                 raise InvalidEdit("only an approval can carry edits")
-            edited = self._checked_edit(proposed, modified)
+            wanted = modified(proposed) if callable(modified) else modified
+            edited = self._checked_edit(proposed, wanted)
             if not may_approve(approver, meta.requester, edited, self._cfg):
                 needs = required_policy(edited, self._cfg).value
                 raise InvalidEdit(
@@ -634,9 +639,7 @@ class Lockkeeper:
     def recent(self, user: str, limit: int = 50) -> list[TaskSummary]:
         """List the newest tasks `user` requested."""
         out: list[TaskSummary] = []
-        for meta in self._meta.tasks(limit):
-            if meta.requester != user:
-                continue
+        for meta in self._meta.tasks(limit, requester=user):
             try:
                 _, events, state = self._load(meta.task_id)
             except NotFound:

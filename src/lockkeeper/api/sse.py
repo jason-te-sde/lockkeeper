@@ -35,6 +35,7 @@ async def stream_task(
     *,
     poll_interval_s: float = 0.25,
     ping_interval_s: float = 15.0,
+    max_duration_s: float = 600.0,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> AsyncIterator[str]:
     """Yield `step` events, `state` events and ping comments until the task needs someone.
@@ -46,8 +47,11 @@ async def stream_task(
     sent_steps = 0
     shown: str | None = None
     version = -1
-    last_ping = monotonic()
+    started = last_ping = monotonic()
     while not await is_disconnected():
+        if monotonic() - started >= max_duration_s:
+            yield _event("state", {"lifecycle": shown})
+            return
         try:
             current = (await run_in_threadpool(service.state, task_id)).version
             if current != version:

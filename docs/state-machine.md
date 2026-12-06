@@ -8,42 +8,52 @@ Transitions are labelled with the sluice event that causes them. Events that onl
 
 ```mermaid
 stateDiagram-v2
-    [*] --> received: Submitted
-    received --> researching: Submitted folded, model turn starts
-    researching --> researching: ModelReplied with read tool calls
+    [*] --> received: task row written
+    received --> researching: Submitted
     researching --> answered: ModelReplied with text only
     researching --> proposed: ActionsPrepared
-    researching --> needs_attention: ModelFailed, budget exceeded
-    proposed --> awaiting_approval: RequestApproval effect delivered
-    awaiting_approval --> committing: ApprovalDecided approve
-    awaiting_approval --> edited: ApprovalDecided approve with edits
+    researching --> needs_attention: ModelFailed or budget exceeded
+    researching --> cancelled: Cancelled
+    proposed --> awaiting_approval: RequestApproval effect, same kernel step
+    awaiting_approval --> committing: ApprovalDecided approve, with or without edits
     awaiting_approval --> rejected: ApprovalDecided reject
     awaiting_approval --> cancelled: Cancelled
-    rejected --> researching: model re-proposes
-    committing --> approved: ActionCommitted, model resumes
-    committing --> edited: ActionCommitted, model resumes
-    committing --> researching: ActionStale, model resumes
+    rejected --> awaiting_approval: ActionsPrepared
+    rejected --> committed: ModelReplied with final text
+    rejected --> needs_attention: ModelFailed
+    rejected --> cancelled: Cancelled
+    committing --> approved: ActionCommitted or ActionStale, model resumes
+    committing --> edited: ActionCommitted or ActionStale, model resumes
+    committing --> awaiting_approval: ActionCommitted after the approval expired
     committing --> outcome_unknown: ActionOutcomeUnknown
     committing --> needs_attention: ActionRejected
     committing --> cancelled: Cancelled
-    outcome_unknown --> committing: ReconcileResolved absent, action runs again
-    outcome_unknown --> approved: ReconcileResolved committed, model resumes
     outcome_unknown --> reconciling: ReconcileResolved still unknown, attempt bumped
-    reconciling --> approved: ReconcileResolved committed, model resumes
+    outcome_unknown --> committing: ReconcileResolved absent
+    outcome_unknown --> approved: ReconcileResolved committed
+    outcome_unknown --> edited: ReconcileResolved committed
+    outcome_unknown --> needs_attention: ReconcileResolved still unknown, attempts exhausted
     reconciling --> committing: ReconcileResolved absent
+    reconciling --> approved: ReconcileResolved committed
+    reconciling --> edited: ReconcileResolved committed
     reconciling --> needs_attention: ReconcileResolved still unknown, attempts exhausted
-    approved --> committed: model reply with final text
-    edited --> committed: model reply with final text
+    approved --> awaiting_approval: ActionsPrepared
+    approved --> committed: ModelReplied with final text
+    approved --> needs_attention: ModelFailed or budget exceeded
+    approved --> cancelled: Cancelled
+    edited --> awaiting_approval: ActionsPrepared
+    edited --> committed: ModelReplied with final text
+    edited --> needs_attention: ModelFailed or budget exceeded
+    edited --> cancelled: Cancelled
     committed --> notified: EffectDone for the Finish effect
     answered --> feedback_collected: feedback stored
+    committed --> feedback_collected: feedback stored
     notified --> feedback_collected: feedback stored
     needs_attention --> feedback_collected: feedback stored
     cancelled --> feedback_collected: feedback stored
-    notified --> [*]
-    feedback_collected --> [*]
 ```
 
-`cancelled` can also be reached from `outcome_unknown` and `reconciling` once the pending reconcile settles. Feedback is accepted after any finished task, so `feedback_collected` has an arrow from every terminal name; the diagram shows four of them.
+`cancelled` applies as soon as the status is `CANCELLED` (rule 2), from any non-final name, including while a reconcile is still pending. Feedback is accepted after any finished task, so `feedback_collected` has an arrow from every finished name.
 
 ## Names and their rules
 
@@ -70,6 +80,8 @@ stateDiagram-v2
 
 ### Things to know
 
+- A re-plan after a reject or a stale target is shown as `rejected` or `approved` (or `edited`) until the next approval request, because a running task with a last decision keeps that decision's name until its status changes. After `ActionStale` the view reads `approved` or `edited`, not `researching`.
+- `received` covers only the moment between the metadata row and the `Submitted` event; afterwards a running task is `researching`.
 - `reconciling` means the reconcile attempt number is above 1. Until one reconcile attempt has finished without an answer, the name is `outcome_unknown`.
 - `FAILED` maps to `needs_attention`. The user sees one name for "a person has to look", whichever way the kernel got there.
 - `proposed` is rarely reachable. Preparing the plan and requesting approval happen in one kernel step, so a view almost always sees `awaiting_approval` directly.

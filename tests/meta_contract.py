@@ -17,6 +17,17 @@ class MetaContract:
         assert [m.task_id for m in meta.tasks()] == ["t2", "t3", "t1"]
         assert [m.task_id for m in meta.tasks(limit=2)] == ["t2", "t3"]
 
+    def test_tasks_can_be_limited_to_one_requester_before_the_limit_applies(
+        self, meta: MetaStore
+    ) -> None:
+        meta.add_task(TaskMeta("old", "dana", "mine", 1))
+        for i in range(5):
+            meta.add_task(TaskMeta(f"lee{i}", "lee", "theirs", 10 + i))
+        assert [m.task_id for m in meta.tasks(limit=3)] == ["lee4", "lee3", "lee2"]
+        assert [m.task_id for m in meta.tasks(limit=3, requester="dana")] == ["old"]
+        assert [m.task_id for m in meta.tasks(limit=2, requester="lee")] == ["lee4", "lee3"]
+        assert meta.tasks(requester="nobody") == []
+
     def test_requests_are_idempotent_and_close_by_effect_id(self, meta: MetaStore) -> None:
         meta.add_task(TaskMeta("t1", "dana", "req", 1))
         meta.open_request("t1", "e1", "h1", 5)

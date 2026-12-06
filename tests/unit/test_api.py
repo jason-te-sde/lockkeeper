@@ -352,6 +352,72 @@ def test_cancel_by_the_requester_and_by_a_stranger(make_env: Callable[..., Env])
     assert dana.get(f"/api/tasks/{task_id}").json()["lifecycle"] == "cancelled"
 
 
+def test_the_task_list_is_per_user_even_when_others_filled_the_newest_slots(
+    make_env: Callable[..., Env],
+) -> None:
+    env = make_env([])
+    dana, lee = env.client("dana"), env.client("lee")
+    first = dana.post("/api/tasks", json={"request": "mine"}, headers=CSRF).json()["task_id"]
+    for _ in range(55):
+        env.rig.clock.advance(1000)
+        lee.post("/api/tasks", json={"request": "theirs"}, headers=CSRF)
+    assert [t["task_id"] for t in dana.get("/api/tasks").json()] == [first]
+    assert len(lee.get("/api/tasks").json()) == 50
+
+
+def test_an_unauthorized_edit_is_forbidden_not_unprocessable(
+    make_env: Callable[..., Env], mock: MockJira
+) -> None:
+    env = make_env(lead_plan(todo_key(mock)))
+    dana, sam = env.client("dana"), env.client("sam")
+    task_id = submit(env, dana)
+    plan_hash = dana.get(f"/api/tasks/{task_id}").json()["plan_hash"]
+    for edit in (
+        {"index": 9, "args": {}},
+        {"index": 0, "args": {"key": "WEB-1", "to_status": "Done"}},
+    ):
+        assert decide(sam, task_id, plan_hash, modified=[edit]).status_code == 403
+        assert decide(dana, task_id, plan_hash, modified=[edit]).status_code == 403
+    assert decide(sam, task_id, "stale", modified=[{"index": 9, "args": {}}]).status_code == 403
+
+
+def test_an_edit_on_a_task_no_longer_waiting_is_forbidden(make_env: Callable[..., Env]) -> None:
+    env = make_env(self_plan())
+    dana = env.client("dana")
+    task_id = submit(env, dana)
+    plan_hash = dana.get(f"/api/tasks/{task_id}").json()["plan_hash"]
+    decide(dana, task_id, plan_hash)
+    response = decide(dana, task_id, plan_hash, modified=[{"index": 9, "args": {}}])
+    assert response.status_code == 403
+
+
+def test_an_empty_edit_list_is_unprocessable(make_env: Callable[..., Env]) -> None:
+    env = make_env(edit_plan())
+    dana = env.client("dana")
+    task_id = submit(env, dana)
+    plan_hash = dana.get(f"/api/tasks/{task_id}").json()["plan_hash"]
+    assert decide(dana, task_id, plan_hash, modified=[]).status_code == 422
+    assert env.rig.decisions(task_id) == []
+
+
+def test_a_value_error_from_the_service_is_unprocessable(
+    make_env: Callable[..., Env], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(self_plan())
+    dana = env.client("dana")
+    task_id = submit(env, dana)
+
+    def refuse(*_args: Any, **_kw: Any) -> None:
+        raise ValueError("score must be from 1 to 5, got 9")
+
+    monkeypatch.setattr(env.rig.lk, "feedback", refuse)
+    response = dana.post(
+        f"/api/tasks/{task_id}/feedback", json={"score": 3, "correction": ""}, headers=CSRF
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "score must be from 1 to 5, got 9"}
+
+
 def test_the_inbox_count_falls_when_the_lead_decides(
     make_env: Callable[..., Env], mock: MockJira
 ) -> None:
@@ -483,6 +549,32 @@ def test_idle_streams_send_a_ping_comment(make_env: Callable[..., Env]) -> None:
     task_id = env.rig.lk.submit("dana", "do it")
     chunks = drive(env, task_id, disconnect_after=4, ping_s=0.0)
     assert chunks.count(": ping\n\n") >= 2
+
+
+def test_a_stream_that_stays_open_is_closed_after_its_maximum_duration(
+    make_env: Callable[..., Env],
+) -> None:
+    env = make_env(self_plan())
+    task_id = env.rig.lk.submit("dana", "do it")
+    clock = iter(range(1000))
+
+    async def never() -> bool:
+        return False
+
+    async def collect() -> list[str]:
+        gen = stream_task(
+            env.rig.lk,
+            task_id,
+            never,
+            poll_interval_s=0.0,
+            ping_interval_s=1000.0,
+            max_duration_s=5.0,
+            monotonic=lambda: float(next(clock)),
+        )
+        return [chunk async for chunk in gen]
+
+    chunks = asyncio.run(collect())
+    assert chunks[-1] == 'event: state\ndata: {"lifecycle":"researching"}\n\n'
 
 
 def test_new_steps_and_changes_arrive_while_the_stream_is_open(

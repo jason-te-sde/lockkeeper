@@ -53,8 +53,8 @@ class MetaStore(Protocol):
         """Return the task's record, or None."""
         ...
 
-    def tasks(self, limit: int = 50) -> list[TaskMeta]:
-        """Return the newest tasks first."""
+    def tasks(self, limit: int = 50, requester: str | None = None) -> list[TaskMeta]:
+        """Return the newest tasks first, only those of `requester` when one is given."""
         ...
 
     def open_request(self, task_id: str, effect_id: str, plan_hash: str, at: int) -> None:
@@ -115,11 +115,11 @@ class MemoryMeta:
         with self._lock:
             return self._tasks.get(task_id)
 
-    def tasks(self, limit: int = 50) -> list[TaskMeta]:
-        """Return the newest tasks first."""
+    def tasks(self, limit: int = 50, requester: str | None = None) -> list[TaskMeta]:
+        """Return the newest tasks first, only those of `requester` when one is given."""
         with self._lock:
-            ordered = sorted(self._tasks.values(), key=lambda m: m.created_at, reverse=True)
-            return ordered[:limit]
+            mine = [m for m in self._tasks.values() if requester in (None, m.requester)]
+            return sorted(mine, key=lambda m: m.created_at, reverse=True)[:limit]
 
     def open_request(self, task_id: str, effect_id: str, plan_hash: str, at: int) -> None:
         """Record a pending approval request. Idempotent by effect id."""
@@ -199,13 +199,14 @@ class PostgresMeta:
             ).fetchone()
         return None if row is None else TaskMeta(*row)
 
-    def tasks(self, limit: int = 50) -> list[TaskMeta]:
-        """Return the newest tasks first."""
+    def tasks(self, limit: int = 50, requester: str | None = None) -> list[TaskMeta]:
+        """Return the newest tasks first, only those of `requester` when one is given."""
         with psycopg.connect(self._dsn) as conn:
             rows = conn.execute(
                 "SELECT task_id, requester, request, created_at FROM lk_tasks "
+                "WHERE (%s::text IS NULL OR requester = %s) "
                 "ORDER BY created_at DESC, task_id LIMIT %s",
-                (limit,),
+                (requester, requester, limit),
             ).fetchall()
         return [TaskMeta(*row) for row in rows]
 

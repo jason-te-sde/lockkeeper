@@ -65,8 +65,8 @@ def current_user(request: Request) -> str:
 User = Annotated[str, Depends(current_user)]
 
 
-def _unprocessable(detail: str) -> HTTPException:
-    return HTTPException(status_code=422, detail=detail)
+def _unprocessable(detail: str) -> InvalidEdit:
+    return InvalidEdit(detail)
 
 
 def _rebuild(proposed: list[Action], edits: list[Edit]) -> list[Action]:
@@ -105,6 +105,7 @@ def create_app(
     cfg: LockkeeperConfig,
     poll_interval_s: float = 0.25,
     ping_interval_s: float = 15.0,
+    max_stream_s: float = 600.0,
     now_s: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the API over a service.
@@ -138,6 +139,10 @@ def create_app(
     @app.exception_handler(NotFound)
     async def not_found(_request: Request, exc: NotFound) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @app.exception_handler(ValueError)
+    async def bad_value(_request: Request, exc: ValueError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
 
     @app.exception_handler(Exception)
     async def failed(_request: Request, _exc: Exception) -> JSONResponse:
@@ -197,6 +202,7 @@ def create_app(
                 request.is_disconnected,
                 poll_interval_s=poll_interval_s,
                 ping_interval_s=ping_interval_s,
+                max_duration_s=max_stream_s,
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -204,9 +210,8 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/decision")
     def decide(task_id: str, body: DecisionBody, user: User) -> Any:
-        modified = None
-        if body.modified:
-            modified = _rebuild(list(service.state(task_id).plan), body.modified)
+        edits = body.modified
+        modified = (lambda plan: _rebuild(plan, edits)) if edits is not None else None
         service.decide(
             task_id,
             user,

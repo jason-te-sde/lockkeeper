@@ -38,7 +38,7 @@ class DecisionBody(_Body):
     plan_hash: str = Field(min_length=1, max_length=128)
     decision: Literal["approve", "reject"]
     reason: str = Field(default="", max_length=2000)
-    modified: list[Edit] | None = None
+    modified: list[Edit] | None = Field(default=None, min_length=1)
 
 
 class CancelBody(_Body):

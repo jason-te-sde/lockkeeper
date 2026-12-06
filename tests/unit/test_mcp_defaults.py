@@ -47,3 +47,13 @@ def test_the_server_and_serve_agree_on_a_missing_kb_directory(
     argv = ["--config", str(config), "--mock-fixture", str(BASE_FIXTURE)]
     assert mcp_server.main(argv) == 0
     assert _Capture.seen[0]["kb"] is None
+
+
+def test_the_server_keeps_httpx_request_lines_off_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+
+    logging.getLogger("httpx").setLevel(logging.INFO)
+    monkeypatch.setattr(mcp_server, "LockkeeperServer", _Capture)
+    argv = ["--config", str(EXAMPLE_CONFIG), "--mock-fixture", str(BASE_FIXTURE)]
+    assert mcp_server.main(argv) == 0
+    assert logging.getLogger("httpx").level == logging.WARNING

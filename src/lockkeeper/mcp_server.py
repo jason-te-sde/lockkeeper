@@ -14,6 +14,7 @@ environment. They are never printed or logged, and never belong in the command l
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import stat
 import sys
@@ -231,6 +232,8 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the stdio server until its client disconnects. Returns the exit code."""
     ns = _parser().parse_args(argv)
+    # httpx logs every request line at INFO, which floods stderr with Jira URLs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     config_path: Path | None = ns.config
     if config_path is None and os.environ.get("LOCKKEEPER_CONFIG"):
         config_path = Path(os.environ["LOCKKEEPER_CONFIG"])

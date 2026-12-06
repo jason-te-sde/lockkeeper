@@ -370,9 +370,25 @@ class Lockkeeper:
             stored = self._store.read(task_id)
         except TaskNotFound:
             return False
+        except (ValueError, TypeError, KeyError):
+            # The log holds a record the codec cannot decode (a bad enum, a wrong shape).
+            return True
         return any(
             st.epoch == EXTERNAL_EPOCH and not _canonical_external(task_id, st.event)
             for st in stored
+        )
+
+    def note_unreadable(self, task_id: str, error: BaseException) -> None:
+        """Record, once, that a task was skipped because its log could not be read.
+
+        Only the exception's type name is stored, never its message, which could hold content.
+        """
+        self._meta.add_notification(
+            f"{task_id}:unreadable",
+            task_id,
+            "task_unreadable",
+            f"the task log could not be read ({type(error).__name__})",
+            self._now(),
         )
 
     def _authorizer(self, task_id: str, requester: str) -> Callable[[str, Action], bool]:
@@ -462,7 +478,7 @@ class Lockkeeper:
         restricted = self._restricted_keys(plan, cache)
         stale_keys = {e.key for e in events if isinstance(e, ActionStale)}
         views = [self._action_view(i, a, state, stale_keys, cache) for i, a in enumerate(plan)]
-        waiting = state.status is TaskStatus.AWAITING_APPROVAL
+        waiting = state.status is TaskStatus.AWAITING_APPROVAL and not self.tampered(task_id)
         approvable = waiting and may_approve(viewer, meta.requester, plan, self._cfg)
         rejectable = waiting and self._may_reject(viewer, meta.requester, plan)
         kind, answer = self._outcome(state, restricted)
@@ -761,6 +777,9 @@ class Lockkeeper:
                 _, events, state = self._load(meta.task_id)
             except NotFound:
                 continue
+            except Exception as exc:
+                self.note_unreadable(meta.task_id, exc)
+                continue
             plan = list(state.plan)
             out.append(
                 TaskSummary(
@@ -786,8 +805,13 @@ class Lockkeeper:
             if task_id in seen:
                 continue
             try:
+                if self.tampered(task_id):
+                    continue
                 meta, events, state = self._load(task_id)
             except NotFound:
+                continue
+            except Exception as exc:
+                self.note_unreadable(task_id, exc)
                 continue
             plan = list(state.plan)
             if state.status is not TaskStatus.AWAITING_APPROVAL or state.plan_hash != plan_hash:
@@ -810,20 +834,44 @@ class Lockkeeper:
         return out
 
 
-def _canonical_external(task_id: str, event: Event) -> bool:
-    """Whether an externally appended event has the type and id its honest writer gives it.
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
-    A store returns fields with whatever types were written, so a field of the wrong type
-    makes the event non-canonical rather than breaking the check.
+
+def _canonical_external(task_id: str, event: Event) -> bool:
+    """Whether an externally appended event has the type, id and field types its writer gives it.
+
+    A store returns fields with whatever types were written, and the fold raises on some of
+    them, so a field of the wrong type makes the event non-canonical rather than breaking
+    the check or the readers.
     """
     if isinstance(event, ApprovalDecided):
         return (
-            isinstance(event.approval_id, str)
+            isinstance(event.event_id, str)
+            and _is_int(event.at)
+            and isinstance(event.plan_hash, str)
+            and isinstance(event.request_id, str)
+            and isinstance(event.approval_id, str)
+            and isinstance(event.approver, str)
+            and _is_int(event.expires_at)
+            and isinstance(event.reason, str)
             and isinstance(event.decision, Decision)
+            and (
+                event.modified is None
+                or (
+                    isinstance(event.modified, tuple)
+                    and all(isinstance(a, Action) for a in event.modified)
+                )
+            )
             and APPROVAL_ID.fullmatch(event.approval_id) is not None
             and event.event_id == f"{event.approval_id}:{event.decision.value}"
         )
-    return isinstance(event, Cancelled) and event.event_id == f"{task_id}:cancelled"
+    return (
+        isinstance(event, Cancelled)
+        and _is_int(event.at)
+        and isinstance(event.reason, str)
+        and event.event_id == f"{task_id}:cancelled"
+    )
 
 
 def _grant(

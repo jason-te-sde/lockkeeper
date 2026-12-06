@@ -96,10 +96,15 @@ class Runner:
         found = 0
         for task_id in self._store.task_ids():
             try:
+                if self._service.tampered(task_id):
+                    continue
                 state = self._service.state(task_id)
             except NotFound:
                 continue
-            if state.status not in TERMINAL and not self._service.tampered(task_id):
+            except Exception as exc:
+                self._service.note_unreadable(task_id, exc)
+                continue
+            if state.status not in TERMINAL:
                 self.enqueue(task_id)
                 found += 1
         return found

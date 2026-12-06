@@ -604,3 +604,28 @@ def test_new_steps_and_changes_arrive_while_the_stream_is_open(
     assert states[0] == "researching"
     assert states[-1] == "awaiting_approval"
     assert re.search(r"proposed 1 change", "".join(chunks))
+
+
+def test_a_poisoned_task_does_not_break_me_or_the_lists(make_env: Callable[..., Env]) -> None:
+    from sluice.core.effects import RequestApproval
+    from sluice.core.events import ApprovalDecided
+    from sluice.core.model import Decision
+
+    env = make_env([self_plan()[0], self_plan()[0]])
+    client = env.client("dana")
+    bad = submit(env, client, "one")
+    good = submit(env, client, "two")
+    rig = env.rig
+    state = rig.lk.state(bad)
+    request = next(e for e in state.outstanding.values() if isinstance(e, RequestApproval))
+    apr = "apr_" + "0" * 24
+    poison = ApprovalDecided(
+        f"{apr}:approve", rig.clock(), state.plan_hash or "", request.effect_id,
+        Decision.APPROVE, apr, "dana", "soon",  # type: ignore[arg-type]
+    )  # fmt: skip
+    rig.store.append_external(bad, poison, expected_version=state.version)
+    me = client.get("/api/me")
+    assert me.status_code == 200
+    assert me.json()["inbox_count"] == 1
+    assert [t["task_id"] for t in client.get("/api/inbox").json()] == [good]
+    assert [t["task_id"] for t in client.get("/api/tasks").json()] == [good]

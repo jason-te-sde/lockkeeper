@@ -1150,3 +1150,171 @@ def test_a_failure_notice_naming_a_restricted_issue_is_redacted(
     texts = [n.text for n in rig.meta.notifications(task_id)]
     assert texts
     assert all("WEB-2" not in t for t in texts)
+
+
+# -- a malformed external event isolates its task ---------------------------------------------
+
+
+def _poisoned(rig: Rig, task_id: str, expires_at: Any = "soon") -> None:
+    """Append a canonical-id decision whose `expires_at` has the wrong type."""
+    state = rig.lk.state(task_id)
+    request = next(e for e in state.outstanding.values() if isinstance(e, RequestApproval))
+    approval_id = "apr_" + "0" * 24
+    bad = ApprovalDecided(
+        f"{approval_id}:approve",
+        rig.clock(),
+        state.plan_hash or "",
+        request.effect_id,
+        Decision.APPROVE,
+        approval_id,
+        "dana",
+        expires_at,
+    )
+    rig.store.append_external(task_id, bad, expected_version=state.version)
+
+
+def _two_awaiting(make_rig: Callable[..., Rig]) -> tuple[Rig, str, str]:
+    rig = make_rig([self_plan()[0], self_plan()[0]])
+    bad = rig.propose("dana", "one")
+    good = rig.propose("dana", "two")
+    return rig, bad, good
+
+
+def test_a_decision_with_a_mistyped_field_is_tampering(make_rig: Callable[..., Rig]) -> None:
+    rig, bad, good = _two_awaiting(make_rig)
+    _poisoned(rig, bad)
+    assert rig.lk.tampered(bad)
+    assert not rig.lk.tampered(good)
+
+
+def test_tampered_swallows_a_log_that_cannot_be_folded(make_rig: Callable[..., Rig]) -> None:
+    rig, bad, _ = _two_awaiting(make_rig)
+    _poisoned(rig, bad)
+    original = rig.store.read
+
+    def broken(task_id: str) -> Any:
+        raise ValueError("bad enum")
+
+    rig.store.read = broken  # type: ignore[method-assign]
+    try:
+        assert rig.lk.tampered(bad)
+    finally:
+        rig.store.read = original  # type: ignore[method-assign]
+
+
+def test_a_poisoned_task_does_not_break_the_inbox(make_rig: Callable[..., Rig]) -> None:
+    rig, bad, good = _two_awaiting(make_rig)
+    _poisoned(rig, bad)
+    assert [t.task_id for t in rig.lk.inbox("dana")] == [good]
+
+
+def test_a_poisoned_task_does_not_break_the_recent_list(make_rig: Callable[..., Rig]) -> None:
+    rig, bad, good = _two_awaiting(make_rig)
+    _poisoned(rig, bad)
+    assert [t.task_id for t in rig.lk.recent("dana")] == [good]
+    notices = _notices(rig, bad, "task_unreadable")
+    assert len(notices) == 1
+    assert "soon" not in notices[0]
+    rig.lk.recent("dana")
+    assert len(_notices(rig, bad, "task_unreadable")) == 1  # recorded once
+
+
+def test_a_poisoned_task_does_not_stop_recovery(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig([self_plan()[0], self_plan()[0]])
+    bad = rig.propose("dana", "one")
+    _poisoned(rig, bad)
+    fresh = rig.lk.submit("dana", "two")
+    from lockkeeper.runner import Runner
+
+    assert Runner(rig.lk, rig.store, rig.lk._clock).recover() == 1
+    assert fresh in rig.runnable
+
+
+@pytest.mark.parametrize("loop", ["inbox", "recent", "recover"])
+def test_a_task_that_cannot_be_read_is_skipped_and_noted(
+    make_rig: Callable[..., Rig], loop: str
+) -> None:
+    from lockkeeper.runner import Runner
+
+    rig, bad, good = _two_awaiting(make_rig)
+    real = rig.lk._load
+
+    def load(task_id: str) -> Any:
+        if task_id == bad:
+            raise TypeError("secret detail")
+        return real(task_id)
+
+    rig.lk._load = load  # type: ignore[method-assign]
+    if loop == "inbox":
+        assert [t.task_id for t in rig.lk.inbox("dana")] == [good]
+    elif loop == "recent":
+        assert [t.task_id for t in rig.lk.recent("dana")] == [good]
+    else:
+        rig.lk.state = lambda task_id: load(task_id)[2]  # type: ignore[method-assign]
+        assert Runner(rig.lk, rig.store, rig.lk._clock).recover() == 1
+    notices = _notices(rig, bad, "task_unreadable")
+    assert len(notices) == 1
+    assert "secret detail" not in notices[0]
+    assert "TypeError" in notices[0]
+
+
+APR_ID = "apr_" + "0" * 24
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"expires_at": None},
+        {"expires_at": True},
+        {"expires_at": "soon"},
+        {"plan_hash": 5},
+        {"request_id": 5},
+        {"approver": 7},
+        {"at": "x"},
+        {"reason": 3},
+        {"modified": ["x"]},
+        {"modified": ("x",)},
+    ],
+)
+def test_every_field_of_a_canonical_decision_is_type_checked(bad: dict[str, Any]) -> None:
+    from lockkeeper.service import _canonical_external
+
+    fields: dict[str, Any] = {
+        "event_id": f"{APR_ID}:approve",
+        "at": 1,
+        "plan_hash": "h",
+        "request_id": "r",
+        "decision": Decision.APPROVE,
+        "approval_id": APR_ID,
+        "approver": "dana",
+        "expires_at": 1,
+    }
+    assert _canonical_external("t", ApprovalDecided(**fields))
+    assert not _canonical_external("t", ApprovalDecided(**{**fields, **bad}))
+
+
+def test_a_cancellation_with_a_mistyped_field_is_tampering() -> None:
+    from sluice.core.events import Cancelled
+
+    from lockkeeper.service import _canonical_external
+
+    assert _canonical_external("t", Cancelled("t:cancelled", 1, "why"))
+    assert not _canonical_external("t", Cancelled("t:cancelled", 1, 5))  # type: ignore[arg-type]
+    assert not _canonical_external("t", Cancelled("t:cancelled", "1", "why"))  # type: ignore[arg-type]
+
+
+def test_a_tampered_task_leaves_the_inbox_and_offers_no_decision(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    assert [t.task_id for t in rig.lk.inbox("dana")] == [task_id]
+    state = rig.lk.state(task_id)
+    decoy = ApprovalDecided(
+        "squat-1", rig.clock(), "decoy", "decoy", Decision.APPROVE, "decoy", "dana", 0
+    )
+    rig.store.append_external(task_id, decoy, expected_version=state.version)
+    assert rig.lk.tampered(task_id)
+    assert rig.lk.inbox("dana") == []
+    view = rig.lk.view(task_id, "dana")
+    assert (view.can_approve, view.can_edit, view.can_reject) == (False, False, False)

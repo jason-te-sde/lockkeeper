@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from helpers import KERNEL, Rig, call, ours, reply, todo_key
+from helpers import KERNEL, Rig, call, confidential_key, ours, reply, todo_key
 from sluice.approvals.decide import decide
 from sluice.core.canon import canonical_json
 from sluice.core.effects import (
@@ -1346,3 +1346,49 @@ def test_a_refusal_reason_is_visible_in_the_timeline(make_rig: Callable[..., Rig
     rig.lk.run(task_id)
     kinds = [t.label for t in rig.lk.view(task_id, "dana").timeline]
     assert "task_tampered" in kinds
+
+
+# -- steps show what was read, searched and proposed ------------------------------------------
+
+
+def test_steps_show_the_key_query_and_target_of_each_call(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    key = todo_key(mock)
+    rig = make_rig(
+        [
+            reply(
+                call("r1", "get_issue", key=key),
+                call("r2", "search_issues", jql="project = WEB AND status = 'To Do'"),
+                call("r3", "search_kb", query="priority norms"),
+            ),
+            reply(call("w1", "update_fields", key=key, priority="Low")),
+            reply(text="done"),
+        ]
+    )
+    task_id = rig.propose()
+    texts = [s.text for s in rig.lk.view(task_id, "dana").steps]
+    assert any(f"get_issue {key}" in t for t in texts)
+    assert any("search_issues: project = WEB AND status = 'To Do'" in t for t in texts)
+    assert any("search_kb: priority norms" in t for t in texts)
+    assert any(f"update_fields on {key}" in t for t in texts)
+
+
+def test_steps_never_show_a_restricted_key(make_rig: Callable[..., Rig], mock: MockJira) -> None:
+    secret = confidential_key(mock)
+    rig = make_rig(
+        [
+            reply(
+                call("r1", "get_issue", key=secret),
+                call("r2", "get_issue", key="HR-1"),
+                call("r3", "search_issues", jql=f"key = {secret} OR key = HR-2"),
+            ),
+            reply(text="REFUSE: nothing to do"),
+        ]
+    )
+    task_id = rig.propose()
+    view = rig.lk.view(task_id, "dana")
+    blob = " ".join(s.text for s in view.steps)
+    for hidden in (secret, "HR-1", "HR-2"):
+        assert hidden not in blob
+    assert "[restricted issue]" in blob

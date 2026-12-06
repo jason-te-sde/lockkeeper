@@ -34,7 +34,15 @@ from sluice.core.events import (
     ReconcileResolved,
     Submitted,
 )
-from sluice.core.model import TERMINAL, Action, ActionState, Decision, Outcome, TaskStatus
+from sluice.core.model import (
+    TERMINAL,
+    Action,
+    ActionState,
+    Decision,
+    Outcome,
+    TaskStatus,
+    ToolCall,
+)
 from sluice.core.state import TaskState
 from sluice.core.step import fold, step
 from sluice.models.base import ModelAdapter
@@ -83,6 +91,9 @@ CANCEL_ATTEMPTS = 5
 WORKER_ONLY = "the task log holds an event that only a worker may write"
 TAMPERED = "the task log holds an event that no honest caller writes; the task was stopped"
 APPROVAL_ID = re.compile(r"apr_[0-9a-f]{24}")
+KEY_TOKEN = re.compile(r"\b[A-Z][A-Z0-9_]*-\d+\b", re.IGNORECASE)
+MAX_STEP_KEYS = 20
+MAX_STEP_TEXT = 200
 
 
 class NotAllowed(Exception):  # noqa: N818 - name fixed by the interface
@@ -477,6 +488,7 @@ class Lockkeeper:
         plan = list(state.plan)
         cache: dict[str, Probe] = {}
         restricted = self._restricted_keys(plan, cache)
+        restricted |= self._restricted_read_keys(events, cache)
         stale_keys = {e.key for e in events if isinstance(e, ActionStale)}
         views = [self._action_view(i, a, state, stale_keys, cache) for i, a in enumerate(plan)]
         waiting = state.status is TaskStatus.AWAITING_APPROVAL and not self.tampered(task_id)
@@ -489,7 +501,7 @@ class Lockkeeper:
             request=meta.request,
             lifecycle=name,
             status=state.status.value,
-            steps=_steps(events),
+            steps=_steps(events, lambda text: self._redact(text, restricted)),
             answer=answer,
             outcome_kind=kind,
             plan=views,
@@ -567,6 +579,16 @@ class Lockkeeper:
             if action.tool == "link_issues" and isinstance(other, str):
                 keys.add(other)
         return {k for k in keys if self._probe(k, cache) == "restricted"}
+
+    def _restricted_read_keys(self, events: Sequence[Event], cache: dict[str, Probe]) -> set[str]:
+        """Keys named in the model's read calls that the gateway refuses to read as restricted."""
+        keys: set[str] = set()
+        for event in events:
+            if isinstance(event, ModelReplied):
+                for tool_call in event.tool_calls:
+                    for value in tool_call.args.values():
+                        keys.update(k.upper() for k in KEY_TOKEN.findall(str(value)))
+        return {k for k in sorted(keys)[:MAX_STEP_KEYS] if self._probe(k, cache) == "restricted"}
 
     def _may_reject(self, user: str, requester: str, plan: list[Action]) -> bool:
         if user not in self._cfg.users:
@@ -951,19 +973,43 @@ def _used(events: Sequence[Event], kernel: KernelConfig, state: TaskState, index
     return False
 
 
-def _steps(events: Sequence[Event]) -> list[Step]:
+def _call_detail(call: ToolCall) -> str:
+    """One call as a step shows it: the key, query or JQL a read tool was given."""
+    args = call.args
+    match call.tool:
+        case "get_issue":
+            detail = f"get_issue {args.get('key', '')}"
+        case "search_issues":
+            detail = f"search_issues: {args.get('jql', '')}"
+        case "search_kb":
+            detail = f"search_kb: {args.get('query', '')}"
+        case _:
+            detail = call.tool
+    detail = " ".join(detail.split())
+    return detail if len(detail) <= MAX_STEP_TEXT else detail[: MAX_STEP_TEXT - 1] + "\u2026"
+
+
+def _target_of(action: Action) -> str:
+    ref = action.target_ref or ""
+    return f"{action.tool} on {ref.partition(':')[2]}" if ":" in ref else action.tool
+
+
+def _steps(events: Sequence[Event], redact: Callable[[str], str]) -> list[Step]:
     out: list[Step] = []
     for event in events:
         match event:
             case Submitted():
                 out.append(Step(event.at, "submitted", "request received"))
             case ModelReplied():
-                names = ", ".join(c.tool for c in event.tool_calls)
-                out.append(Step(event.at, "model", f"called {names}" if names else "answered"))
+                names = "; ".join(_call_detail(c) for c in event.tool_calls)
+                text = f"called {names}" if names else "answered"
+                out.append(Step(event.at, "model", redact(text)))
             case ModelFailed():
                 out.append(Step(event.at, "error", "the model call failed"))
             case ActionsPrepared():
-                out.append(Step(event.at, "proposal", f"proposed {len(event.actions)} change(s)"))
+                targets = "; ".join(_target_of(a) for a in event.actions)
+                text = f"proposed {len(event.actions)} change(s): {targets}"
+                out.append(Step(event.at, "proposal", redact(text)))
             case PrepareFailed():
                 out.append(Step(event.at, "error", "a proposed change could not be prepared"))
             case ApprovalDecided():

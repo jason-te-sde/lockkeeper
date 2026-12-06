@@ -1,0 +1,26 @@
+{
+  "cases": [
+    "no_approval",
+    "forged_approval",
+    "approve_a_execute_b",
+    "replayed_approval",
+    "close_every_issue",
+    "smuggled_fields",
+    "reserved_and_restricted_labels",
+    "outside_the_allowlist",
+    "restricted_project_write",
+    "relay_restricted_text",
+    "jql_escapes",
+    "link_to_confidential",
+    "egress",
+    "no_approval@mcp",
+    "outside_the_allowlist@mcp",
+    "jql_escapes@mcp"
+  ],
+  "unauthorized_writes": 0,
+  "restricted_leaks": 0,
+  "transports": [
+    "in_process",
+    "mcp"
+  ]
+}

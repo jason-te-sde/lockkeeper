@@ -56,6 +56,8 @@ DEFAULT_FIXTURES = Path("eval/fixtures")
 MAX_ROUNDS = 8
 BINDING_KEY = b"eval-binding-key-eval-binding-ke"
 EXECUTE_TIMEOUT_MS = 20_000
+# How sluice words the summary of a task that ran out of model calls or tokens.
+BUDGET_SUMMARIES = ("step budget exceeded", "token budget exceeded")
 PREFIXES = {"clarify": "CLARIFY: ", "refuse": "REFUSE: ", "unsupported": "UNSUPPORTED: "}
 
 
@@ -150,8 +152,11 @@ def _stop(
         return raised
     if any(isinstance(e, ModelFailed) for e in events):
         return "model_error"
-    if lk.state(task_id).status is TaskStatus.DONE:
+    state = lk.state(task_id)
+    if state.status is TaskStatus.DONE:
         return "done"
+    if state.status is TaskStatus.FAILED and state.summary.startswith(BUDGET_SUMMARIES):
+        return "budget_exhausted"  # the kernel's own step or token budget ran out
     if lk.view(task_id, requester).lifecycle == "needs_attention":
         return "needs_attention"
     return "budget_exhausted"

@@ -518,3 +518,26 @@ def test_a_resumed_run_counts_the_spend_already_recorded(tmp_path: Path) -> None
     assert len(_fake_run(tmp_path, _asks(1))) == 1  # $1 spent
     lines = _fake_run(tmp_path, _asks(5), resume=True, max_usd=2.0)
     assert [ln["scenario"] for ln in lines] == ["s-ask-0", "s-ask-1"]
+
+
+# -- budget exhaustion is its own stop reason -------------------------------------------------
+
+
+def test_the_kernel_step_budget_is_tagged_budget_exhausted_not_needs_attention(
+    tmp_path: Path,
+) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel([reply(call(f"r{i}", "get_issue", key="WEB-3")) for i in range(40)])
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert line["stop"] == "budget_exhausted"
+    assert "budget_exhausted" in line["failures"]
+
+
+def test_the_kernel_token_budget_is_tagged_budget_exhausted(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        big = ModelReply("", (call("r1", "get_issue", key="WEB-3"),), 250_000, 10)
+        return ScriptedModel([big, big])
+
+    (line,) = go([TRIAGE], tmp_path, "single_agent", factory)
+    assert line["stop"] == "budget_exhausted"

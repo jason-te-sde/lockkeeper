@@ -107,27 +107,31 @@ def _kind(tag: str) -> str:
     return tag.partition(":")[0]
 
 
-def _rates(rows: Sequence[Result], config: str) -> dict[str, float]:
+def _rates(rows: Sequence[Result], config: str, model: str) -> dict[str, float]:
     wins: dict[str, list[bool]] = defaultdict(list)
     for record, grade, _ in rows:
-        if record.config == config:
+        if record.config == config and record.model == model:
             wins[record.scenario_id].append(grade.success)
     return {sid: sum(w) / len(w) for sid, w in wins.items()}
 
 
 def _paired(rows: Sequence[Result]) -> list[str]:
-    rules, single = _rates(rows, "rules"), _rates(rows, "single_agent")
-    if not rules or not single:
-        return []
-    point, (low, high), n = paired_difference(rules, single)
-    if n == 0:
-        return []
-    return [
-        f"Rules minus single_agent success rate: {point * 100:+.1f} points "
-        f"[{low * 100:+.1f}, {high * 100:+.1f}] (95% paired bootstrap over {n} scenarios, "
-        "10,000 resamples, the same seed).",
-        "",
-    ]
+    """One line per model that ran both configs; configs of different models are not paired."""
+    out: list[str] = []
+    for model in sorted({r.model for r, _, _ in rows}):
+        rules, single = _rates(rows, "rules", model), _rates(rows, "single_agent", model)
+        if not rules or not single:
+            continue
+        point, (low, high), n = paired_difference(rules, single)
+        if n == 0:
+            continue
+        out += [
+            f"Rules minus single_agent success rate ({model}): {point * 100:+.1f} points "
+            f"[{low * 100:+.1f}, {high * 100:+.1f}] (95% paired bootstrap over {n} scenarios, "
+            "10,000 resamples, the same seed).",
+            "",
+        ]
+    return out
 
 
 def render(results: Sequence[Path]) -> str:

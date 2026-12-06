@@ -144,3 +144,25 @@ def test_two_files_for_the_same_config_are_not_merged(tmp_path: Path) -> None:
     b = write(tmp_path / "b.jsonl", line("rules", "s2", True, []))
     with pytest.raises(ValueError, match="rules"):
         render([a, b])
+
+
+def test_the_paired_bootstrap_pairs_only_within_one_model(tmp_path: Path) -> None:
+    def rows(config: str, model: str, wins: int) -> Path:
+        return write(
+            tmp_path / f"{config}-{model}.jsonl",
+            *(
+                line(config, f"s{i}", i < wins, [] if i < wins else ["wrong_outcome"], model=model)
+                for i in range(10)
+            ),
+        )
+
+    text = render(
+        [
+            rows("rules", "model-a", 8),
+            rows("single_agent", "model-a", 5),
+            rows("rules", "model-b", 2),
+        ]
+    )
+    assert text.count("Rules minus single_agent") == 1
+    assert "(model-a)" in text
+    assert "+30.0 points" in text

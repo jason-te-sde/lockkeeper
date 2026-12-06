@@ -221,7 +221,7 @@ def build_service(
             write_client=make_write_client(base_url, email, token),
         )
         kb_dir = (cfg_path.parent / cfg.kb_dir).resolve()
-        kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else KnowledgeBase([])
+        kb = KnowledgeBase.load_if_present(kb_dir)
         store: EventStore
         approvals: ApprovalRegistry
         meta: MetaStore
@@ -239,6 +239,7 @@ def build_service(
             str(cfg_path),
             "--credentials-file",
             str(creds),
+            "--allow-writes",
         ]
         runners: list[Runner] = []
 

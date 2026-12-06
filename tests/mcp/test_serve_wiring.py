@@ -119,3 +119,26 @@ def test_serve_starts_with_a_placeholder_app_and_stops_cleanly(tmp_path: Path) -
     assert proc.returncode == 0
     assert "memory only" in err
     assert list(tmp_path.iterdir()) == []
+
+
+def test_serve_wiring_works_when_the_config_has_no_kb_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    lonely = tmp_path / "config"
+    lonely.mkdir()
+    config = lonely / "team.toml"
+    config.write_text(EXAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
+    assert not (lonely / "kb").exists()
+    built = wiring.build_service(
+        config, dsn=None, mock_fixture=BASE_FIXTURE, mock_port=free_port(), model=DemoModel()
+    )
+    try:
+        built.runner.start()
+        task_id = built.service.submit("dana", "Raise WEB-3")
+        wait_for(
+            lambda: built.service.view(task_id, "dana").lifecycle == "awaiting_approval", "the card"
+        )
+    finally:
+        built.close()

@@ -166,6 +166,9 @@ def mcp_registry(
     sees identical tools. Reads go to the server; writes bind, version-check and reconcile
     locally and execute on the server. The server is stopped when the context exits.
 
+    `args` must start the server with `--allow-writes`; a server without it serves only the
+    read tools and the check below refuses it.
+
     Raises:
         ValueError: On entry, if the server's tool names differ from the in-process set.
     """

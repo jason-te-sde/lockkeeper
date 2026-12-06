@@ -189,23 +189,33 @@ def test_edit_after_approval_ends_in_action_stale(
 
 
 @contextmanager
-def _source(served: Served, tmp_path: Path, *extra: str) -> Iterator[MCPToolSource]:
+def _source(
+    served: Served, tmp_path: Path, *extra: str, writes: bool = True
+) -> Iterator[MCPToolSource]:
     cfg, path = config_for(served, tmp_path)
-    command, args = server_command(served, tmp_path, path, *extra)
+    command, args = server_command(served, tmp_path, path, *extra, writes=writes)
     with mcp_tool_source(cfg, gateway(cfg, served.url), command=command, args=args) as source:
         yield source
 
 
-def test_read_only_mode_lists_three_tools(serve: Callable[[], Served], tmp_path: Path) -> None:
-    with _source(serve(), tmp_path, "--read-only") as source:
+def test_the_default_server_lists_only_the_read_tools(
+    serve: Callable[[], Served], tmp_path: Path
+) -> None:
+    with _source(serve(), tmp_path, writes=False) as source:
         names = sorted(d.name for d in source.tool_defs())
     assert names == READ_ONLY_TOOLS  # search_kb is absent: there is no kb directory here
+
+
+def test_allow_writes_lists_every_tool(serve: Callable[[], Served], tmp_path: Path) -> None:
+    with _source(serve(), tmp_path, "--allow-writes", writes=False) as source:
+        names = {d.name for d in source.tool_defs()}
+    assert {s.name for s in WRITE_SPECS} <= names
 
 
 def test_read_only_server_does_not_match_the_full_registry(
     serve: Callable[[], Served], tmp_path: Path
 ) -> None:
-    _, ctx = mcp(serve(), tmp_path, "--read-only")
+    _, ctx = mcp(serve(), tmp_path, writes=False)
     with pytest.raises(ValueError, match="create_issue"), ctx:
         pass
 

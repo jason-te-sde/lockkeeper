@@ -77,7 +77,7 @@ def _write_schema(spec: WriteSpec) -> dict[str, Any]:
 
 
 class LockkeeperServer(MCPServer):
-    """Serves the read tools, and the write tools unless `read_only`."""
+    """Serves the read tools, and the write tools only when not `read_only`."""
 
     def __init__(self, gw: JiraGateway, kb: KnowledgeBase | None, *, read_only: bool) -> None:
         """Build the tool table over a gateway."""
@@ -213,7 +213,11 @@ def _gateway(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lockkeeper-mcp-server", description=__doc__)
     parser.add_argument("--config", type=Path, default=None, help="team config (TOML)")
-    parser.add_argument("--read-only", action="store_true", help="serve only the read tools")
+    parser.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help="also serve the write tools (the default serves only the read tools)",
+    )
     parser.add_argument(
         "--credentials-file",
         type=Path,
@@ -241,8 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"lockkeeper-mcp-server: {exc}\n")
         return 2
     kb_dir = (config_path.parent / cfg.kb_dir).resolve()
-    kb = KnowledgeBase.load(kb_dir) if kb_dir.is_dir() else None
-    LockkeeperServer(gw, kb, read_only=ns.read_only).run()
+    kb = KnowledgeBase.load_if_present(kb_dir)
+    LockkeeperServer(gw, kb, read_only=not ns.allow_writes).run()
     return 0
 
 

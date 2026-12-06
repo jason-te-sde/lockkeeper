@@ -85,6 +85,14 @@ class KnowledgeBase:
             sections.extend(_split(path.name, path.read_text(encoding="utf-8")))
         return cls(sections)
 
+    @classmethod
+    def load_if_present(cls, directory: Path) -> KnowledgeBase | None:
+        """Load `directory`, or return None when it does not exist (then there is no `search_kb`).
+
+        Every process that builds the tool set uses this one rule, so the tool sets agree.
+        """
+        return cls.load(directory) if directory.is_dir() else None
+
     def search(self, query: str, k: int = 3) -> list[Passage]:
         """Return up to `k` passages with a positive score, best first."""
         terms = set(_tokens(query))

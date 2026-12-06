@@ -95,7 +95,7 @@ def credentials_file(served: Served, tmp_path: Path, mode: int = 0o600) -> Path:
 
 
 def server_command(
-    served: Served, tmp_path: Path, config: Path, *extra: str
+    served: Served, tmp_path: Path, config: Path, *extra: str, writes: bool = True
 ) -> tuple[str, list[str]]:
     creds = credentials_file(served, tmp_path)
     args = [
@@ -105,14 +105,15 @@ def server_command(
         str(config),
         "--credentials-file",
         str(creds),
+        *(["--allow-writes"] if writes else []),
         *extra,
     ]
     return sys.executable, args
 
 
 def mcp(
-    served: Served, tmp_path: Path, *extra: str
+    served: Served, tmp_path: Path, *extra: str, writes: bool = True
 ) -> tuple[LockkeeperConfig, AbstractContextManager[ToolRegistry]]:
     cfg, path = config_for(served, tmp_path)
-    command, args = server_command(served, tmp_path, path, *extra)
+    command, args = server_command(served, tmp_path, path, *extra, writes=writes)
     return cfg, mcp_registry(cfg, gateway(cfg, served.url), command=command, args=args)

@@ -90,8 +90,8 @@ def test_mcp_server_is_delegated(monkeypatch: pytest.MonkeyPatch) -> None:
         return 7
 
     monkeypatch.setattr(mcp_server, "main", fake)
-    assert cli.main(["mcp-server", "--read-only"]) == 7
-    assert seen == [["--read-only"]]
+    assert cli.main(["mcp-server", "--allow-writes"]) == 7
+    assert seen == [["--allow-writes"]]
 
 
 def test_the_placeholder_app_answers_404() -> None:

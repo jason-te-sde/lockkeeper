@@ -205,7 +205,7 @@ class Lockkeeper:
         approvals: ApprovalRegistry,
         meta: MetaStore,
         gateway: JiraGateway,
-        kb: KnowledgeBase,
+        kb: KnowledgeBase | None,
         model: ModelAdapter,
         clock: Clock,
         tools: Callable[[], AbstractContextManager[ToolRegistry]] | None = None,

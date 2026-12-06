@@ -57,7 +57,7 @@ class JiraAmbiguousRateLimited(JiraRateLimited, JiraAmbiguous):
 
 
 def _check_key(key: str) -> str:
-    if not ISSUE_KEY.match(key):
+    if not ISSUE_KEY.fullmatch(key):
         raise ValueError(f"invalid issue key {key!r}: must match {ISSUE_KEY.pattern}")
     return key
 
@@ -247,7 +247,18 @@ class JiraClient:
         if code >= 500:
             raise JiraAmbiguous(f"Jira {method} {path} answered {code}; outcome unknown", code)
         if 200 <= code < 300:
-            return self._json(resp)
+            try:
+                return self._json(resp)
+            except JiraError as exc:
+                raise JiraAmbiguous(
+                    f"Jira {method} {path} answered {code} with an unreadable body",
+                    code,
+                ) from exc
+        if 300 <= code < 400:
+            raise JiraAmbiguous(
+                f"Jira {method} {path} answered {code}; redirect refused, outcome unknown",
+                code,
+            )
         raise self._definite_error(resp)
 
     # -- reads -------------------------------------------------------------------------------

@@ -135,6 +135,24 @@ Common rules:
   `{"type": {"name": "Blocks"}, "inwardIssue": {"key": "HR-1"}, "outwardIssue": {"key": "HR-2"}}`.
 - Response `201` with no body.
 - Errors: `400`, `401`, `404`, `413`.
+- Effect on each issue's `issuelinks` (the mock must do exactly this). For
+  `inwardIssue = A`, `outwardIssue = B`, type `T`, Jira reads the link as "A <T.outward> B"
+  (for `Blocks`: A blocks B). Each entry names the *other* issue, under the field for that
+  issue's role:
+  - On A, `issuelinks` gains `{"type": {"name": T}, "outwardIssue": {"key": "B"}}`. The client
+    parses it as `Link(T, "outward", "B")`.
+  - On B, `issuelinks` gains `{"type": {"name": T}, "inwardIssue": {"key": "A"}}`. The client
+    parses it as `Link(T, "inward", "A")`.
+  This role assignment follows the spec's request naming and Jira's usual behaviour; the OpenAPI
+  spec does not state it, so it is **not verified against a live site**.
+
+## Timeouts
+
+The 8.0 s timeout applies to each attempt, not to the whole call. A read that retries twice can
+take about 3 x 8 s + 0.5 s + 1.0 s = 25.5 s in the worst case (more if `Retry-After` sleeps are
+used, capped at 5 s each). A write is a single attempt, at most 8 s. Write paths must therefore
+use a client built with `read_retries=0` for their pre-write version read. lockkeeper's kernel
+uses `execute_timeout_ms=20_000`, so one 8 s read plus one 8 s write fits.
 
 ## Status mapping used by the client
 
@@ -146,4 +164,5 @@ Common rules:
 | other 4xx | `JiraError` | `JiraError` |
 | 429 | retried, then `JiraUnavailable` | `JiraAmbiguousRateLimited` (is both `JiraRateLimited` and `JiraAmbiguous`) |
 | 5xx, transport error, timeout | retried, then `JiraUnavailable` | `JiraAmbiguous` |
-| 3xx | `JiraError` | `JiraError` (redirect refused) |
+| 3xx (never followed) | `JiraError` | `JiraAmbiguous` |
+| 2xx with a body that is not JSON | `JiraError` | `JiraAmbiguous` (the write may have applied) |

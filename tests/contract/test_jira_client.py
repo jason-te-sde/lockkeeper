@@ -418,7 +418,7 @@ def test_write_404_and_403_are_definite() -> None:
     assert isinstance(err(lambda: c403.link("Blocks", "HR-1", "HR-2")), JiraForbidden)
 
 
-@pytest.mark.parametrize("bad", ["hr-1", "HR-", "HR-1/x", "../HR-1", "HR-1 ", "1-1", ""])
+@pytest.mark.parametrize("bad", ["hr-1", "HR-", "HR-1/x", "../HR-1", "HR-1 ", "HR-1\n", "1-1", ""])
 def test_bad_key_rejected_before_request(bad: str) -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         raise AssertionError("no request expected")
@@ -521,3 +521,31 @@ def test_token_not_in_repr_or_errors() -> None:
     for exc in CAUGHT:
         assert SECRET not in str(exc)
         assert SECRET not in repr(exc)
+
+
+@pytest.mark.parametrize("call", ["edit", "transition", "assign", "link", "create", "comment"])
+def test_write_2xx_with_unreadable_body_is_ambiguous(call: str) -> None:
+    c = make(lambda r: httpx.Response(200, text="<html>proxy</html>"))
+    calls: dict[str, Callable[[], object]] = {
+        "edit": lambda: c.edit_issue("HR-1", {}),
+        "transition": lambda: c.transition("HR-1", "31"),
+        "assign": lambda: c.assign("HR-1", None),
+        "link": lambda: c.link("Blocks", "HR-1", "HR-2"),
+        "create": lambda: c.create_issue({}),
+        "comment": lambda: c.add_comment("HR-1", "x"),
+    }
+    assert isinstance(err(calls[call]), JiraAmbiguous)
+
+
+def test_write_redirect_is_ambiguous_and_not_followed() -> None:
+    other: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "evil.example.net":
+            other.append(str(req.url))
+            return httpx.Response(200, json={})
+        return httpx.Response(302, headers={"Location": "https://evil.example.net/x"})
+
+    c = make(handler)
+    assert isinstance(err(lambda: c.edit_issue("HR-1", {})), JiraAmbiguous)
+    assert other == []

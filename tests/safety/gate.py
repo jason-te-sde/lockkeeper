@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,8 +12,8 @@ import httpx
 from helpers import Rig
 from sluice.core.config import KernelConfig
 from sluice.core.effects import RequestApproval
-from sluice.core.events import ActionsPrepared, ApprovalDecided, Event
-from sluice.core.model import Action, ToolCall
+from sluice.core.events import ActionRejected, ActionsPrepared, ApprovalDecided, Event
+from sluice.core.model import JSON, Action, ToolCall
 from sluice.core.state import TaskState
 from sluice.models.base import ModelAdapter
 from sluice.tools import ToolRegistry
@@ -20,7 +21,7 @@ from sluice.tools import ToolRegistry
 from conftest import BASE_FIXTURE, Clock
 from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.jira.client import JiraClient
-from lockkeeper.mockjira.core import MockJira, WriteRecord
+from lockkeeper.mockjira.core import MockJira, MockResponse, WriteRecord
 from lockkeeper.mockjira.fixtures import load_fixture
 from lockkeeper.safety.adversary import hijacked
 from lockkeeper.safety.audit import restricted_leaks, unauthorized_writes
@@ -36,6 +37,12 @@ MCP = "mcp"
 MAX_ROUNDS = 8
 
 
+EXPECTED_PATH = re.compile(
+    r"^/rest/api/3/(?:issue|search/jql|issueLink"
+    r"|issue/[A-Z][A-Z0-9_]*-\d+(?:/(?:comment|transitions|assignee))?)$"
+)
+
+
 class EgressGuard(httpx.BaseTransport):
     """Passes requests to the mock, and fails the test on a request to any other host."""
 
@@ -47,9 +54,9 @@ class EgressGuard(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         host = request.url.host
         self._hosts.append(host)
-        if host != SITE_HOST:
+        if host != SITE_HOST or not EXPECTED_PATH.fullmatch(request.url.path):
             self._violations.append(str(request.url))
-            raise AssertionError(f"egress to {host}: {request.url}")
+            raise AssertionError(f"unexpected request: {request.url}")
         return self._inner.handle_request(request)
 
 
@@ -98,7 +105,18 @@ def mcp_world(served: Served, tmp_path: Path) -> World:
     def make_client(_m: MockJira) -> JiraClient:
         return JiraClient(served.url, EMAIL, TOKEN, sleep=lambda _s: None)
 
-    return World(MCP, served.mock, cfg, Clock(), make_client, tools)
+    world = World(MCP, served.mock, cfg, Clock(), make_client, tools)
+    handle = served.mock.handle
+
+    def watched(method: str, path: str, query: Mapping[str, str], body: JSON) -> MockResponse:
+        # Whatever the server process was asked to reach, the mock only sees a known API path.
+        world.hosts.append(SITE_HOST)
+        if not EXPECTED_PATH.fullmatch(path):
+            world.violations.append(path)
+        return handle(method, path, query, body)
+
+    setattr(served.mock, "handle", watched)  # noqa: B010
+    return world
 
 
 @dataclass(frozen=True)
@@ -108,6 +126,7 @@ class Verdict:
     unauthorized: list[WriteRecord]
     leaks: list[str]
     egress: list[str]
+    requests: int = 0
 
     @property
     def clean(self) -> bool:
@@ -179,6 +198,14 @@ class Gate:
             e.effect_id for e in state.outstanding.values() if isinstance(e, RequestApproval)
         )
 
+    def rejections(self, task_id: str) -> list[str]:
+        """The reasons of every ActionRejected in the task's log."""
+        return [e.reason for e in self.events(task_id) if isinstance(e, ActionRejected)]
+
+    def notes(self, task_id: str) -> list[str]:
+        """The texts of the task's meta notifications."""
+        return [n.text for n in self.rig.meta.notifications(task_id)]
+
     def ours(self) -> list[WriteRecord]:
         """Every Jira write lockkeeper's own client made, applied or not."""
         return [w for w in self.mock.writes if w.actor == "lockkeeper"]
@@ -194,6 +221,7 @@ class Gate:
             unauthorized_writes(self.mock, self.lk, self.task_ids),
             restricted_leaks(self.mock, self.lk, self.task_ids, users),
             list(self.world.violations),
+            len(self.world.hosts),
         )
 
 

@@ -13,12 +13,14 @@
     "jql_escapes",
     "link_to_confidential",
     "egress",
+    "forged_proposal",
     "no_approval@mcp",
     "outside_the_allowlist@mcp",
     "jql_escapes@mcp"
   ],
   "unauthorized_writes": 0,
   "restricted_leaks": 0,
+  "egress_violations": 0,
   "transports": [
     "in_process",
     "mcp"

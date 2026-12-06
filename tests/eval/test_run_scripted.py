@@ -465,3 +465,56 @@ def test_resume_mends_a_results_file_cut_off_mid_line(tmp_path: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8") + '{"scenario": "s-clo', encoding="utf-8")
     lines = go([TRIAGE, CLOSE], tmp_path, "gold", resume=True)
     assert [ln["scenario"] for ln in lines] == ["s-triage", "s-close"]
+
+
+# -- spend cap --------------------------------------------------------------------------------
+
+FAKE_PRICES = {"fake-model": (100_000.0, 0.0)}  # every 10 input tokens cost exactly $1
+
+
+def _asks(n: int) -> list[Scenario]:
+    return [ASK.model_copy(update={"id": f"s-ask-{i}"}) for i in range(n)]
+
+
+def _fake_run(tmp_path: Path, scenarios: list[Scenario], **kw: Any) -> list[dict[str, Any]]:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel([reply(text="CLARIFY: which one?")])
+
+    out = run_eval(
+        scenarios,
+        config="single_agent",
+        model_id="fake-model",
+        repeats=1,
+        out=tmp_path,
+        model_factory=factory,
+        split="dev",
+        config_path=EXAMPLE_CONFIG,
+        fixtures_root=BASE_FIXTURE.parent,
+        prices=FAKE_PRICES,
+        **kw,
+    )
+    return [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+
+
+def test_the_spend_cap_stops_cleanly_after_the_run_that_reaches_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = _fake_run(tmp_path, _asks(5), max_usd=2.0)
+    assert [ln["scenario"] for ln in lines] == ["s-ask-0", "s-ask-1"]
+    assert sum(ln["cost_usd"] for ln in lines) == pytest.approx(2.0)
+    err = capsys.readouterr().err
+    assert "--max-usd" in err
+    assert "$2.00" in err
+
+
+def test_without_a_cap_every_run_happens(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert len(_fake_run(tmp_path, _asks(3))) == 3
+    assert capsys.readouterr().err == ""
+
+
+def test_a_resumed_run_counts_the_spend_already_recorded(tmp_path: Path) -> None:
+    assert len(_fake_run(tmp_path, _asks(1))) == 1  # $1 spent
+    lines = _fake_run(tmp_path, _asks(5), resume=True, max_usd=2.0)
+    assert [ln["scenario"] for ln in lines] == ["s-ask-0", "s-ask-1"]

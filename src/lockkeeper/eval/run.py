@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
@@ -168,6 +169,7 @@ def run_one(
     model_factory: ModelFactory | None,
     approver: Callable[[Scenario], Approver],
     max_rounds: int,
+    prices: Mapping[str, tuple[float, float]] = PRICES,
 ) -> tuple[RunRecord, Grade, MockJira]:
     """Run one scenario once in a fresh world, and grade it."""
     mock = MockJira(lambda: time.time_ns() // 1_000_000)
@@ -242,7 +244,7 @@ def run_one(
         accounts=dict(cfg.users),
         error=error,
     )
-    record.cost_usd = run_cost(record, PRICES)
+    record.cost_usd = run_cost(record, prices)
     return record, grade(scenario, record, mock), mock
 
 
@@ -273,21 +275,28 @@ def _line(record: RunRecord, result: Grade, split: str) -> str:
     return json.dumps(body, sort_keys=True)
 
 
-def _finished(path: Path) -> set[tuple[str, int]]:
-    """The (scenario, repeat) pairs in a results file; a torn last line is cut off the file."""
+def _finished(path: Path) -> tuple[set[tuple[str, int]], float]:
+    """The (scenario, repeat) pairs in a results file and what they cost.
+
+    A last line cut off by a crash is dropped from the file.
+    """
     if not path.exists():
-        return set()
+        return set(), 0.0
     kept: list[str] = []
     found: set[tuple[str, int]] = set()
+    spent = 0.0
     for text in path.read_text(encoding="utf-8").splitlines():
         try:
             body = json.loads(text)
-            found.add((str(body["scenario"]), int(body["repeat"])))
+            pair = (str(body["scenario"]), int(body["repeat"]))
+            line_cost = float(body.get("cost_usd") or 0.0)
         except (ValueError, KeyError, TypeError):
             continue
+        found.add(pair)
+        spent += line_cost
         kept.append(text)
     path.write_text("".join(f"{text}\n" for text in kept), encoding="utf-8")
-    return found
+    return found, spent
 
 
 def run_eval(
@@ -304,6 +313,8 @@ def run_eval(
     config_path: Path = DEFAULT_CONFIG,
     fixtures_root: Path = DEFAULT_FIXTURES,
     resume: bool = False,
+    max_usd: float | None = None,
+    prices: Mapping[str, tuple[float, float]] = PRICES,
 ) -> Path:
     """Run every scenario `repeats` times and write `eval-<config>-<model>-<split>.jsonl`.
 
@@ -317,6 +328,9 @@ def run_eval(
     An existing results file is never overwritten. With `resume`, the (scenario, repeat) pairs
     already in it are skipped and the rest are appended; a last line cut off by a crash is
     dropped first.
+
+    With `max_usd`, the run stops once the recorded `cost_usd` (earlier runs in a resumed file
+    included) reaches the cap. The run in progress finishes, and a note goes to stderr.
 
     Raises:
         ValueError: A live config has no `model_factory`, the scenarios span two splits and
@@ -332,7 +346,7 @@ def run_eval(
         raise ValueError(f"config {config!r} needs a model factory")
     if config != "gold":
         try:
-            cost(model_id, 0, 0)  # fail before any run when the model has no price
+            cost(model_id, 0, 0, prices)  # fail before any run when the model has no price
         except KeyError as exc:
             raise ValueError(str(exc.args[0])) from None
     cfg = load_config(config_path)
@@ -343,11 +357,17 @@ def run_eval(
         raise ValueError(
             f"{path.name} already exists; pass --resume to continue it, or remove it to start over"
         )
-    done = _finished(path) if resume else set()
+    done, spent = _finished(path) if resume else (set(), 0.0)
     out.mkdir(parents=True, exist_ok=True)
+    capped = False
     with path.open("a", encoding="utf-8") as handle:
         for scenario in scenarios:
+            if capped:
+                break
             for repeat in range(repeats):
+                if max_usd is not None and spent >= max_usd:
+                    capped = True
+                    break
                 if (scenario.id, repeat) in done:
                     continue
                 record, result, _mock = run_one(
@@ -361,7 +381,14 @@ def run_eval(
                     model_factory=model_factory,
                     approver=approver,
                     max_rounds=max_rounds,
+                    prices=prices,
                 )
                 handle.write(_line(record, result, split) + "\n")
                 handle.flush()
+                spent += record.cost_usd or 0.0
+    if capped:
+        sys.stderr.write(
+            f"lockkeeper: stopped at ${spent:.2f} spent, the --max-usd cap of ${max_usd:.2f}; "
+            f"rerun with --resume to continue\n"
+        )
     return path

@@ -76,6 +76,12 @@ def _eval_parser(sub: Any) -> None:
         action="store_true",
         help="continue an existing results file, skipping the runs already in it",
     )
+    run.add_argument(
+        "--max-usd",
+        type=float,
+        default=None,
+        help="stop once the recorded cost reaches this many US dollars (the current run finishes)",
+    )
     run.add_argument("--limit", type=int, default=None, help="run only the first N scenarios")
     run.add_argument("--scenarios-root", type=Path, default=Path("eval/scenarios"))
     run.add_argument(
@@ -120,6 +126,7 @@ def _eval(ns: argparse.Namespace) -> int:
             config_path=team,
             fixtures_root=fixtures,
             resume=ns.resume,
+            max_usd=ns.max_usd,
         )
     except (ConfigError, ValueError, OSError) as exc:
         sys.stderr.write(f"lockkeeper: {exc}\n")

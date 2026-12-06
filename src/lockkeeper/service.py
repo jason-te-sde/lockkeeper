@@ -93,6 +93,10 @@ class InvalidEdit(NotAllowed):
     """An edited plan breaks a rule."""
 
 
+class _Tampered(Exception):  # noqa: N818 - internal signal, never leaves `run`
+    """Ends a worker's run from its hook once the task's log is found tampered."""
+
+
 class NotFound(Exception):  # noqa: N818 - name fixed by the interface
     """No such task."""
 
@@ -295,17 +299,15 @@ class Lockkeeper:
     def run(self, task_id: str) -> TaskState:
         """Run the task's effects until it waits for a human, a timer or is finished.
 
+        A task whose log is tampered (see `tampered`) is stopped instead, before or during the
+        run, with one `task_tampered` notification.
+
         Raises:
             NotFound: No such task.
         """
         meta = self._meta_of(task_id)
         if self.tampered(task_id):
-            # The log holds an event no honest caller writes. A worker could be tricked into
-            # repeating a model call or a write (see `_canonical_external`), so none runs.
-            self._meta.add_notification(
-                f"{task_id}:tampered", task_id, "task_tampered", TAMPERED, self._now()
-            )
-            return self._load(task_id)[2]
+            return self._stop_tampered(task_id)
         sinks = _Sinks(self._meta, self._clock, self._redact_for)
         with self._registry() as registry:
             worker = Worker(
@@ -320,9 +322,41 @@ class Lockkeeper:
                 notify_sink=sinks,
                 clock=self._clock,
                 lease_ttl_ms=LEASE_TTL_MS,
-                hook=self._hook,
+                hook=self._guarded_hook(task_id),
             )
-            return worker.run(task_id)
+            try:
+                return worker.run(task_id)
+            except _Tampered:
+                pass
+        return self._stop_tampered(task_id)
+
+    def _stop_tampered(self, task_id: str) -> TaskState:
+        """Record, once, that the task was stopped as tampered, and return its state.
+
+        The log holds an event no honest caller writes. A worker could be tricked into
+        repeating a model call, a read or a write (see `_canonical_external`), so none runs.
+        """
+        self._meta.add_notification(
+            f"{task_id}:tampered", task_id, "task_tampered", TAMPERED, self._now()
+        )
+        return self._load(task_id)[2]
+
+    def _guarded_hook(self, task_id: str) -> Hook:
+        """Return the worker's hook: the configured one, then a stop once the log is tampered.
+
+        The worker calls it before and after every append and around every write, so an id
+        squatted while a model call, a read or a write is in flight ends the run at its next
+        step, before the worker can repeat that call. `run` turns the stop into a clean return.
+        """
+        inner = self._hook
+
+        def hook(point: str, worker: Worker) -> None:
+            if inner is not None:
+                inner(point, worker)
+            if self.tampered(task_id):
+                raise _Tampered(task_id)
+
+        return hook
 
     def tampered(self, task_id: str) -> bool:
         """Whether the task's log holds an externally appended event in a non-canonical form.
@@ -619,6 +653,9 @@ class Lockkeeper:
             )
         except ApprovalMismatch:
             raise NotAllowed("plan changed; reload the card") from None
+        except DuplicateEvent:
+            # Another event already owns the id sluice derives for this decision.
+            raise NotAllowed("the decision could not be recorded") from None
         self._close_requests(state)
         self._runnable(task_id)
         return self.view(task_id, approver)
@@ -774,10 +811,16 @@ class Lockkeeper:
 
 
 def _canonical_external(task_id: str, event: Event) -> bool:
-    """Whether an externally appended event has the type and id its honest writer gives it."""
+    """Whether an externally appended event has the type and id its honest writer gives it.
+
+    A store returns fields with whatever types were written, so a field of the wrong type
+    makes the event non-canonical rather than breaking the check.
+    """
     if isinstance(event, ApprovalDecided):
         return (
-            APPROVAL_ID.fullmatch(event.approval_id) is not None
+            isinstance(event.approval_id, str)
+            and isinstance(event.decision, Decision)
+            and APPROVAL_ID.fullmatch(event.approval_id) is not None
             and event.event_id == f"{event.approval_id}:{event.decision.value}"
         )
     return isinstance(event, Cancelled) and event.event_id == f"{task_id}:cancelled"

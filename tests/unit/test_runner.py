@@ -372,3 +372,29 @@ def test_a_tampered_task_is_neither_recovered_nor_woken(
     assert rig.runner._wake_at(task_id, rig.lk.state(task_id)) is None
     rig.runner.drain()
     assert [w for w in mock.writes if w.actor == "lockkeeper"] == []
+
+
+APR = "apr_" + "0" * 24
+
+
+@pytest.mark.parametrize(
+    ("event_id", "approval_id", "decision"),
+    [
+        ("odd-1", 123, Decision.APPROVE),  # an approval id that is not text
+        (f"{APR}:approve", APR, "approve"),  # a decision that is not a Decision
+    ],
+)
+def test_an_external_event_with_a_malformed_field_is_tampering_and_recovery_skips_it(
+    make_rig: Callable[..., Rig], event_id: str, approval_id: Any, decision: Any
+) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.drain()
+    state = rig.lk.state(task_id)
+    # A store hands back whatever types were written; the event codec does not check them.
+    odd = ApprovalDecided(
+        event_id, rig.clock.now_ms(), "decoy", "decoy", decision, approval_id, "dana", 0
+    )
+    rig.store.append_external(task_id, odd, expected_version=state.version)
+    assert rig.lk.tampered(task_id)
+    assert Runner(rig.lk, rig.store, rig.clock).recover() == 0

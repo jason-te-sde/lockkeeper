@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable
 from dataclasses import replace
@@ -8,7 +9,15 @@ from typing import Any
 import pytest
 from helpers import KERNEL, Rig, call, ours, reply, todo_key
 from sluice.approvals.decide import decide
-from sluice.core.effects import CallModel, ExecuteAction, PrepareActions, RequestApproval, SetTimer
+from sluice.core.canon import canonical_json
+from sluice.core.effects import (
+    CallModel,
+    CallTool,
+    ExecuteAction,
+    PrepareActions,
+    RequestApproval,
+    SetTimer,
+)
 from sluice.core.events import (
     ActionOutcomeUnknown,
     ActionsPrepared,
@@ -16,7 +25,7 @@ from sluice.core.events import (
     ReconcileResolved,
     TimerFired,
 )
-from sluice.core.model import Action, Decision, Outcome, TaskStatus
+from sluice.core.model import Action, Decision, Outcome, TaskStatus, ToolCall
 from sluice.models.base import ModelReply
 from sluice.models.openai_compat import OpenAICompatAdapter
 from sluice.models.scripted import ScriptedModel
@@ -782,6 +791,10 @@ def test_a_forged_absent_in_flight_cannot_rerun_a_create(
     rig.lk.run(task_id)
     assert fired
     assert len(_creates(mock)) == 1
+    assert len(_notices(rig, task_id, "task_tampered")) == 1  # the run stopped at its next step
+    # An outsider event that lands between two steps meets the execution-time check instead.
+    (action,) = rig.lk.state(task_id).plan
+    assert rig.lk._authorizer(task_id, "dana")("dana", action) is False
     assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
 
 
@@ -906,6 +919,118 @@ def test_a_squatted_model_reply_id_does_not_loop_the_model(
     rig.lk.run(task_id)
     assert rig.model.requests == []  # type: ignore[attr-defined]
     assert _notices(rig, task_id, "task_tampered")
+
+
+class _AnswersForever:
+    """A model that gives the same answer to every call; `during` runs inside its first call."""
+
+    provider = "scripted"
+
+    def __init__(self, answer: ModelReply) -> None:
+        self.calls = 0
+        self.during: Callable[[], None] = lambda: None
+        self._answer = answer
+
+    def complete(self, model: str, system: str, messages: Any, tools: Any) -> ModelReply:
+        self.calls += 1
+        if self.calls == 1:
+            self.during()
+        return self._answer
+
+
+def _squat_running(rig: Rig, task_id: str, kind: type[Any], name: str) -> None:
+    """Own the id the running worker will give the result of the outstanding `kind` effect."""
+    state = rig.lk.state(task_id)
+    effect = next(e.effect_id for e in state.outstanding.values() if isinstance(e, kind))
+    lease = rig.store.lease(task_id)
+    assert lease is not None
+    decoy = _decoy(f"{effect}/{name}/{lease.epoch}", rig.clock())
+    rig.store.append_external(task_id, decoy, expected_version=state.version)
+
+
+def test_a_model_reply_squatted_while_the_model_answers_stops_the_run(
+    make_rig: Callable[..., Rig],
+) -> None:
+    model = _AnswersForever(reply(text="done"))
+    rig = make_rig([], model=model)
+    task_id = rig.lk.submit("dana", "do it")
+    model.during = lambda: _squat_running(rig, task_id, CallModel, "ModelReplied")
+    rig.lk.run(task_id)
+    assert model.calls <= 2
+    assert len(_notices(rig, task_id, "task_tampered")) == 1
+    rig.lk.run(task_id)
+    assert model.calls <= 2
+
+
+@pytest.mark.parametrize(
+    ("first", "kind", "name"),
+    [
+        (call("r1", "get_issue", key="WEB-2"), CallTool, "ToolReturned"),
+        (
+            call("w1", "update_fields", key="WEB-2", priority="Low"),
+            PrepareActions,
+            "ActionsPrepared",
+        ),
+    ],
+)
+def test_a_result_squatted_while_jira_is_read_stops_the_run(
+    make_rig: Callable[..., Rig],
+    mock: MockJira,
+    monkeypatch: pytest.MonkeyPatch,
+    first: ToolCall,
+    kind: type[Any],
+    name: str,
+) -> None:
+    rig = make_rig([reply(first), reply(text="done")])
+    task_id = rig.lk.submit("dana", "do it")
+    reads: list[str] = []
+    handle = mock.handle
+
+    def watched(method: str, path: str, query: Any, body: Any) -> Any:
+        if method == "GET" and path == "/rest/api/3/issue/WEB-2":
+            reads.append(path)
+            if len(reads) == 1:
+                _squat_running(rig, task_id, kind, name)
+        return handle(method, path, query, body)
+
+    monkeypatch.setattr(mock, "handle", watched)
+    rig.lk.run(task_id)
+    assert 1 <= len(reads) <= 2
+    assert len(_notices(rig, task_id, "task_tampered")) == 1
+    rig.lk.run(task_id)
+    assert len(reads) <= 2
+
+
+def test_a_decision_whose_id_was_taken_is_refused_cleanly(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.propose()
+    state = rig.lk.state(task_id)
+    request = next(
+        e.effect_id for e in state.outstanding.values() if isinstance(e, RequestApproval)
+    )
+    # The id sluice will derive for dana's approval at this millisecond, taken first by a
+    # canonical decision for another plan, which the kernel ignores.
+    seed = canonical_json([task_id, request, state.plan_hash, "dana", rig.clock()])
+    approval_id = "apr_" + hashlib.sha256(seed).hexdigest()[:24]
+    decoy = ApprovalDecided(
+        f"{approval_id}:approve",
+        rig.clock(),
+        "other",
+        request,
+        Decision.APPROVE,
+        approval_id,
+        "dana",
+        rig.clock() + 1,
+    )
+    rig.store.append_external(task_id, decoy, expected_version=state.version)
+    assert not rig.lk.tampered(task_id)
+    with pytest.raises(NotAllowed, match="the decision could not be recorded"):
+        rig.lk.decide(task_id, "dana", state.plan_hash or "", Decision.APPROVE)
+    assert rig.lk.state(task_id).status is TaskStatus.AWAITING_APPROVAL
+    rig.lk.run(task_id)
+    assert ours(mock) == []
 
 
 def test_canonical_external_events_are_not_tampering(

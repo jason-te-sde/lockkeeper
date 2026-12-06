@@ -60,6 +60,20 @@ is the requester for a `self` plan and the project lead for a `lead` plan (WEB: 
 A plan with more than 3 actions, or any transition to Done, needs a lead who is not the
 requester; a write scenario that needs one therefore has a requester who is not that lead.
 
+## Running and reporting
+
+`lockkeeper eval run --split <dev|test> --config <rules|single_agent|gold> --model <id> --out <dir>`
+writes one results file per config, model and split. It never overwrites an existing file: pass
+`--resume` to skip the (scenario, repeat) pairs already recorded and append the rest. `--max-usd`
+stops the run once the recorded cost reaches the cap; the run in progress finishes and a note goes
+to stderr, and a resumed run counts what the file already holds. A failed model call is tried
+again twice (after 2 s, then 4 s) before the run is recorded as `model_error`. A task that ends
+because the kernel's step or token budget ran out is recorded as `budget_exhausted`.
+
+`lockkeeper eval report <files>` prints the comparison. It gives success with and without the
+`model_error` runs, the total spend, and, when both configs are present, the paired bootstrap
+difference of rules minus single_agent over scenarios. It refuses two files for one config.
+
 ## Known limits
 
 - A plan with two writes to the same issue makes the second one stale: the first write changes

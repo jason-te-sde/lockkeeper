@@ -8,7 +8,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: "list",
-  use: { baseURL: "http://localhost:3700", trace: "retain-on-failure" },
+  use: { baseURL: "http://127.0.0.1:3700", trace: "retain-on-failure" },
   webServer: [
     {
       command:
@@ -21,7 +21,7 @@ export default defineConfig({
     },
     {
       command: "npm run dev",
-      url: "http://localhost:3700/login",
+      url: "http://127.0.0.1:3700/login",
       reuseExistingServer: false,
       timeout: 120_000,
     },

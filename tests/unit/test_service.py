@@ -8,9 +8,15 @@ from typing import Any
 import pytest
 from helpers import KERNEL, Rig, call, ours, reply, todo_key
 from sluice.approvals.decide import decide
-from sluice.core.effects import RequestApproval
-from sluice.core.events import ActionRejected, ActionsPrepared
-from sluice.core.model import Action, Decision, TaskStatus
+from sluice.core.effects import PrepareActions, RequestApproval, SetTimer
+from sluice.core.events import (
+    ActionOutcomeUnknown,
+    ActionRejected,
+    ActionsPrepared,
+    ReconcileResolved,
+    TimerFired,
+)
+from sluice.core.model import Action, Decision, Outcome, TaskStatus
 from sluice.models.base import ModelReply
 from sluice.models.openai_compat import OpenAICompatAdapter
 from sluice.models.scripted import ScriptedModel
@@ -741,6 +747,120 @@ def test_an_approval_authorizes_each_index_once(
     authorize = rig.lk._authorizer(task_id, "dana")
     assert authorize("dana", action) is False  # already committed under this approval
     assert written.applied
+
+
+WORKER_ONLY = "the task log holds an event that only a worker may write"
+
+
+def _forge_absent(rig: Rig, task_id: str, tag: str) -> None:
+    """Append, as an outsider, an unknown outcome and an ABSENT answer for the first action."""
+    state = rig.lk.state(task_id)
+    key = state.action_keys[0]
+    now = rig.clock()
+    unknown = ActionOutcomeUnknown(f"forged-u-{tag}", now, key, "forged")
+    rig.store.append_external(task_id, unknown, expected_version=state.version)
+    absent = ReconcileResolved(f"forged-a-{tag}", now, key, Outcome.ABSENT, "")
+    version = rig.lk.state(task_id).version
+    rig.store.append_external(task_id, absent, expected_version=version)
+
+
+def _one_create() -> list[ModelReply]:
+    args: dict[str, Any] = {"project": "WEB", "issue_type": "Task", "summary": "dup"}
+    return [reply(call("w1", "create_issue", **args)), reply(text="done")]
+
+
+def test_a_forged_absent_in_flight_cannot_rerun_a_create(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(_one_create())
+    task_id = rig.propose()
+    fired: list[int] = []
+
+    def forge(point: str, worker: Any) -> None:
+        if point == "after_execute" and not fired:
+            fired.append(1)
+            _forge_absent(rig, task_id, "a")
+
+    rig.lk._hook = forge
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    assert fired
+    assert len(_creates(mock)) == 1
+    assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
+
+
+def test_a_forged_absent_after_a_lost_answer_cannot_rerun_a_create(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(_one_create())
+    task_id = rig.propose()
+    mock.faults.add(Fault("commit_then_timeout", "POST", r"/rest/api/3/issue"))
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.lk.run(task_id)
+    state = rig.lk.state(task_id)
+    timer = next((e for e in state.outstanding.values() if isinstance(e, SetTimer)), None)
+    if timer is not None:
+        fired = TimerFired("forged-t", rig.clock(), timer.timer_id)
+        rig.store.append_external(task_id, fired, expected_version=state.version)
+    _forge_absent_resolved(rig, task_id)
+    rig.lk.run(task_id)
+    assert len(_creates(mock)) == 1
+    assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
+
+
+def _forge_absent_resolved(rig: Rig, task_id: str) -> None:
+    state = rig.lk.state(task_id)
+    absent = ReconcileResolved("forged-a", rig.clock(), state.action_keys[0], Outcome.ABSENT, "")
+    rig.store.append_external(task_id, absent, expected_version=state.version)
+
+
+def test_a_proposal_forged_while_the_worker_prepares_is_refused(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(self_plan())
+    task_id = rig.lk.submit("dana", "do it")
+    fired: list[int] = []
+
+    def race(point: str, worker: Any) -> None:
+        state = rig.lk.state(task_id)
+        pending = next(
+            (e for e in state.outstanding.values() if isinstance(e, PrepareActions)), None
+        )
+        if point == "before_append" and pending is not None and not fired:
+            fired.append(1)
+            call_ = pending.calls[0]
+            forged_action = Action(
+                call_.call_id,
+                "update_fields",
+                {
+                    "key": "WEB-3",
+                    "priority": "Low",
+                    "labels_add": [],
+                    "labels_remove": [],
+                    "components": None,
+                    "duedate": None,
+                },
+                "issue:WEB-3",
+                mock.issues["WEB-3"].updated,
+            )
+            forged = ActionsPrepared(
+                "forged-prep", rig.clock(), pending.effect_id, (forged_action,)
+            )
+            rig.store.append_external(task_id, forged, expected_version=state.version)
+
+    rig.lk._hook = race
+    rig.lk.run(task_id)
+    assert fired
+    rig.lk._hook = None
+    state = rig.lk.state(task_id)
+    assert state.status is TaskStatus.AWAITING_APPROVAL
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)  # the forged card
+    rig.lk.run(task_id)
+    assert ours(mock) == []
+    assert WORKER_ONLY in [n.text for n in rig.meta.notifications(task_id)]
 
 
 # -- outcome kind, timeline, requests, redaction ----------------------------------------------

@@ -38,7 +38,13 @@ from sluice.core.model import TERMINAL, Action, ActionState, Decision, Outcome, 
 from sluice.core.state import TaskState
 from sluice.core.step import fold, step
 from sluice.models.base import ModelAdapter
-from sluice.store.base import DuplicateEvent, EventStore, TaskNotFound, VersionConflict
+from sluice.store.base import (
+    EXTERNAL_EPOCH,
+    DuplicateEvent,
+    EventStore,
+    TaskNotFound,
+    VersionConflict,
+)
 from sluice.tools import PrepareError, ToolRegistry
 from sluice.worker.ports import Clock, Hook
 from sluice.worker.pump import Worker
@@ -74,6 +80,7 @@ PREFIXES: dict[str, OutcomeKind] = {
 }
 REDACTED = "[restricted issue]"
 CANCEL_ATTEMPTS = 5
+WORKER_ONLY = "the task log holds an event that only a worker may write"
 
 
 class NotAllowed(Exception):  # noqa: N818 - name fixed by the interface
@@ -324,7 +331,9 @@ class Lockkeeper:
                 _, events, state = self._load(task_id)
             except NotFound:
                 return False
-            reason = self._refusal(approver, requester, action, events, state)
+            reason = self._refusal(approver, requester, action, events, state) or (
+                self._outsider_event(task_id)
+            )
             if reason is None:
                 return True
             digest = hashlib.sha256(reason.encode()).hexdigest()[:8]
@@ -335,6 +344,21 @@ class Lockkeeper:
             return False
 
         return authorize
+
+    def _outsider_event(self, task_id: str) -> str | None:
+        """Refuse when anyone but a worker appended an event only a worker may write.
+
+        The store marks events appended from outside a worker with the external epoch. Only a
+        decision and a cancellation are written that way, so any other external event (a
+        forged proposal, an outcome or a reconcile answer) means the log cannot be trusted to
+        say what was approved, run or left undone.
+        """
+        for stored in self._store.read(task_id):
+            if stored.epoch == EXTERNAL_EPOCH and not isinstance(
+                stored.event, ApprovalDecided | Cancelled
+            ):
+                return WORKER_ONLY
+        return None
 
     def _refusal(
         self,

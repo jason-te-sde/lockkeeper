@@ -290,3 +290,37 @@ def test_a_successful_create_reports_the_new_key_without_stray_punctuation() -> 
     first = turn(model, [Message("user", request)])
     final = turn(model, [Message("user", request), assistant(first), tool(first, "WEB-61")])
     assert final.text == "Done: created Bug (WEB-61)"
+
+
+def test_a_list_question_runs_the_extracted_search_and_lists_every_hit() -> None:
+    jql = "project = WEB AND component = checkout AND assignee is EMPTY AND status != Done"
+    model = RulesModel(extractor(key=None, phrase="checkout tickets", jql=jql), "m")
+    request = "which checkout tickets are unassigned and not done?"
+    first = turn(model, [Message("user", request)])
+    (search,) = first.tool_calls
+    assert (search.tool, search.args) == ("search_issues", {"jql": jql, "limit": 50})
+    hits = (
+        "<jira_data>\nWEB-15 [To Do] Checkout total wrong — https://x/browse/WEB-15\n"
+        "WEB-55 [In Progress] Cart badge — https://x/browse/WEB-55\n</jira_data>"
+    )
+    final = turn(model, [Message("user", request), assistant(first), tool(first, hits)])
+    assert final.tool_calls == ()
+    assert final.text == (
+        "2 matching issues: WEB-15 [To Do] Checkout total wrong; WEB-55 [In Progress] Cart badge."
+    )
+
+
+def test_a_list_question_with_no_hits_says_so() -> None:
+    model = RulesModel(extractor(key=None, jql="project = WEB AND labels = nope"), "m")
+    request = "which tickets are labelled nope?"
+    first = turn(model, [Message("user", request)])
+    final = turn(
+        model, [Message("user", request), assistant(first), tool(first, "No matching issues.")]
+    )
+    assert final.text == "No matching issues."
+
+
+def test_a_question_naming_an_issue_reads_it_even_if_a_search_is_offered() -> None:
+    model = RulesModel(extractor(key="WEB-3", jql="project = WEB"), "m")
+    (call,) = turn(model, [Message("user", "what is the status of WEB-3?")]).tool_calls
+    assert (call.tool, call.args) == ("get_issue", {"key": "WEB-3"})

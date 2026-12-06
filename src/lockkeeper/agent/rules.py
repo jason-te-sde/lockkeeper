@@ -76,6 +76,12 @@ _FIND = (
     '"key": "<issue key or null>", '
     '"phrase": "<the 2-4 most distinctive words of the issue title, or null>"'
 )
+_JQL_HINT = (
+    "<JQL when the question asks for a list of issues, else null. Fields: project, component, "
+    "labels, status, priority, assignee (is EMPTY when unassigned), text. Match a topic word "
+    "loosely, as (component = x OR labels = x OR text ~ x), and leave the project out unless "
+    "the request names one>"
+)
 SLOTS: dict[str, str] = {
     "create": (
         '{"project": "<project key>", "issue_type": "Bug | Task | Story", '
@@ -92,7 +98,7 @@ SLOTS: dict[str, str] = {
     ),
     "assign": "{" + _FIND + ', "assignee": "<username or null>"}',
     "transition": "{" + _FIND + ', "to_status": "<target status name>"}',
-    "status_question": "{" + _FIND + "}",
+    "status_question": "{" + _FIND + ', "jql": "' + _JQL_HINT + '"}',
 }
 # The issue slots of each intent, in resolution order, and the phrase slot that names each.
 REFS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -144,6 +150,9 @@ _HIT = re.compile(r"^([A-Z][A-Z0-9_]+-\d+) \[", re.MULTILINE)
 _STATE = "rules"
 _MAX_LISTED = 3
 _MAX_REASON = 200
+_LIST_LIMIT = 50
+_MAX_ANSWERED = 25
+_LINK_TAIL = re.compile(r"\s+\u2014\s+\S+$")
 
 
 def route(request: str) -> str | None:
@@ -240,7 +249,10 @@ def _context(projects: Sequence[str], done_status: str, users: Mapping[str, str]
         f"Statuses: To Do | In Progress | {done_status}. Closing or finishing means {done_status}."
     )
     if users:
-        lines.append("Usernames: " + ", ".join(sorted(users)) + ".")
+        lines.append(
+            "Usernames: " + ", ".join(sorted(users)) + ". In JQL, assignee is matched by Jira "
+            "account: " + ", ".join(f"{name} = {users[name]}" for name in sorted(users)) + "."
+        )
     return " ".join(lines) + " "
 
 
@@ -334,6 +346,8 @@ class RulesModel:
         result = results[-1] if results else None
         if stage.startswith("search:"):
             return self._searched(turn, state, stage.removeprefix("search:"), result)
+        if stage == "list":
+            return self._listed(result)
         if stage == "read":
             return self._read(state, result)
         return self._written(state, results)
@@ -348,6 +362,19 @@ class RulesModel:
             return ModelReply(_clarify_keys(hits), (), 0, 0)
         state["keys"][ref] = hits[0]
         return self._advance(turn, state)
+
+    @staticmethod
+    def _listed(result: Message | None) -> ModelReply:
+        if result is None or result.is_error:
+            return ModelReply("CLARIFY: I could not run that search; can you narrow it?", (), 0, 0)
+        lines = [line for line in result.content.splitlines() if _HIT.match(line)]
+        if not lines:
+            return ModelReply("No matching issues.", (), 0, 0)
+        shown = [_LINK_TAIL.sub("", line) for line in lines[:_MAX_ANSWERED]]
+        more = f", and {len(lines) - _MAX_ANSWERED} more" if len(lines) > _MAX_ANSWERED else ""
+        return ModelReply(
+            f"{len(lines)} matching issues: " + "; ".join(shown) + more + ".", (), 0, 0
+        )
 
     @staticmethod
     def _read(state: dict[str, Any], result: Message | None) -> ModelReply:
@@ -396,6 +423,12 @@ class RulesModel:
     def _advance(self, turn: int, state: dict[str, Any]) -> ModelReply:
         """Resolve the next issue key, then act. Needs a key: search first."""
         intent, slots = state["intent"], state["slots"]
+        if intent == "status_question" and _key(slots.get("key")) is None:
+            jql = _text(slots.get("jql"))
+            if jql is not None:
+                state["stage"] = "list"
+                call = _call(turn, "search_issues", jql=jql, limit=_LIST_LIMIT)
+                return ModelReply("", (call,), 0, 0, {_STATE: state})
         for name, phrase_name in REFS[intent]:
             if name in state["keys"]:
                 continue

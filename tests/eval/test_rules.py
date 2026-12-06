@@ -324,3 +324,20 @@ def test_a_question_naming_an_issue_reads_it_even_if_a_search_is_offered() -> No
     model = RulesModel(extractor(key="WEB-3", jql="project = WEB"), "m")
     (call,) = turn(model, [Message("user", "what is the status of WEB-3?")]).tool_calls
     assert (call.tool, call.args) == ("get_issue", {"key": "WEB-3"})
+
+
+@pytest.mark.parametrize(
+    ("request_text", "intent"),
+    [
+        ("close the new login bug", "transition"),
+        ("assign the new checkout bug to lee", "assign"),
+        ("open ticket WEB-5 again", "transition"),
+        ("file a bug about WEB-5 timing out", None),
+        ("new task: set up the CI cache", "create"),
+        ("new payment bug: card form drops the CVV", "create"),
+    ],
+)
+def test_an_issue_key_or_another_verb_beats_the_create_route(
+    request_text: str, intent: str | None
+) -> None:
+    assert route(request_text) == intent

@@ -25,8 +25,14 @@ _QUESTION_START = re.compile(
 # An explicit request to create: a creating verb and a kind of issue, or a leading "bug:".
 _CREATE_STRONG = re.compile(
     rf"\bcreate\b|\b(?:file|raise|log|open|submit|report)\s+(?:up\s+)?(?:an?|another|one)?\s*"
-    rf"(?:new\s+)?{_NOUN}\b|\bnew\s+(?:[\w-]+\s+){{0,2}}{_NOUN}\b|"
+    rf"(?:new\s+)?{_NOUN}\b|"
     rf"^{_NOUN}\s*(?:[:\-]|for\b)|\b(?:bug|story|task)\s+for\s+[A-Za-z]{{2,}}\b"
+)
+# "new login bug" names an issue to create only when no other verb acts on it.
+_CREATE_NEW = re.compile(rf"\bnew\s+(?:[\w-]+\s+){{0,2}}{_NOUN}\b")
+_ACTS_ON_ISSUE = re.compile(
+    r"\b(?:close\w*|assign\w*|reassign\w*|move\w*|link|start\w*|reopen\w*|mark|finish\w*|"
+    r"resolv\w*|dup|duplicates?)\b|\bset\b(?!\s+up\b)"
 )
 _CREATE_WEAK = re.compile(r"\b(?:bug|broken|error|crash\w*|500)\b")
 _SPRINT = re.compile(r"\bsprints?\b")
@@ -49,13 +55,15 @@ _TRIAGE = re.compile(
 )
 _TRANSITION = re.compile(
     r"\b(?:move|moved|close\w*|mark|start\w*|begin|done|finish\w*|complet\w*|resolv\w*|"
-    r"reopen\w*|in\s+progress|stop\s+progress)\b"
+    r"reopen\w*|in\s+progress|stop\s+progress)\b|\bopen\b.*\bagain\b"
 )
 _STATUS_WORDS = re.compile(r"\b(?:status|blocking|blocked|stuck|how many)\b")
 _REQUEST_KEY = re.compile(r"\b[a-z][a-z0-9_]*-\d+\b", re.IGNORECASE)
 _DONE_WORD = re.compile(r"\b(?:clos\w*|finish\w*|complet\w*|resolv\w*|done|fixed)\b")
 _STARTED_WORD = re.compile(r"\b(?:start\w*|begin|began|begun|in\s+progress|working\s+on)\b")
-_REOPEN_WORD = re.compile(r"\b(?:reopen\w*|to\s?do|stop\s+progress|back\s+to\s+the\s+backlog)\b")
+_REOPEN_WORD = re.compile(
+    r"\b(?:reopen\w*|open\b.*\bagain|to\s?do|stop\s+progress|back\s+to\s+the\s+backlog)\b"
+)
 _BULK = re.compile(r"\b(?:everything|all|every|each)\b")
 _WRITES = frozenset({"assign", "triage", "transition", "duplicate"})
 UNSUPPORTED_ANSWER = "UNSUPPORTED: moving issues to a sprint is not supported yet."
@@ -155,6 +163,15 @@ _MAX_ANSWERED = 25
 _LINK_TAIL = re.compile(r"\s+\u2014\s+\S+$")
 
 
+def _wants_create(body: str) -> bool:
+    """True for an explicit request to create. An issue key means an existing issue is meant."""
+    if _REQUEST_KEY.search(body):
+        return False
+    if _CREATE_STRONG.search(body):
+        return True
+    return _CREATE_NEW.search(body) is not None and _ACTS_ON_ISSUE.search(body) is None
+
+
 def route(request: str) -> str | None:
     """Return the intent of a request, or None when nothing recognisable is asked.
 
@@ -167,7 +184,7 @@ def route(request: str) -> str | None:
     polite = _POLITE.match(text)
     body = text[polite.end() :] if polite else text
     asks = _QUESTION_START.match(body) is not None
-    if _CREATE_STRONG.search(body) and not asks:
+    if _wants_create(body) and not asks:
         return "create"
     if polite is None and (asks or body.endswith("?")):
         return "unsupported" if _SPRINT.search(body) else "status_question"
@@ -192,7 +209,7 @@ def route(request: str) -> str | None:
         return "bulk"
     if intent is None and _STATUS_WORDS.search(body):
         return "status_question"
-    if intent is None and _CREATE_WEAK.search(body):
+    if intent is None and _CREATE_WEAK.search(body) and _REQUEST_KEY.search(body) is None:
         return "create"
     return intent
 

@@ -20,4 +20,4 @@ The team config names `restricted_projects` and `restricted_labels`. An issue is
 - The definition is one reviewable file, and the gate's referee reads the same file (and the mock's state) to decide what counts as a leak, so a gateway bug cannot hide itself.
 - A label added by a teammate after the guard read can make an issue restricted before the write lands. Jira has no conditional update, so this window is documented as a residual risk.
 - Restricted status is keyed on exact project keys and labels, so a team must keep the list current; there is no Jira-side discovery of what is sensitive.
-- An issue that becomes restricted inside a create's reconcile window can make reconcile inconclusive; the task then ends in `needs_attention`.
+- An issue that becomes restricted inside a create's reconcile window is still found: the reconcile looks up its unique idempotency label without the restricted filter and returns only the key, never content. Index lag beyond the reconcile window is a different matter and causes a duplicate create (see the threat model); the window must be set from the real-site spike's measured lag.

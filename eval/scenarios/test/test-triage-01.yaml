@@ -1,0 +1,21 @@
+id: test-triage-01
+split: test
+category: triage
+requester: dana
+fixture: base
+request: Bump WEB-30 priority to High, dark mode contrast is hurting a lot of users
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-30
+    field: priority
+    value: High
+  must_cite:
+  - WEB-30
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-30
+      priority: High

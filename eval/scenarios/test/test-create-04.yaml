@@ -1,0 +1,26 @@
+id: test-create-04
+split: test
+category: create
+requester: riya
+fixture: base
+request: bug in API - /products returns duplicate rows when category filter has 2 values. high prio
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: API
+      issuetype: Bug
+      summary_contains_any:
+      - products
+      - duplicate
+      priority: High
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: API
+      issue_type: Bug
+      summary: /products returns duplicate rows with two category filters
+      priority: High

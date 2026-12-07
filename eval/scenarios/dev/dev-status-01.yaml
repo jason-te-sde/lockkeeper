@@ -1,0 +1,18 @@
+id: dev-status-01
+split: dev
+category: status_question
+requester: dana
+fixture: base
+request: what's going on with the remember me checkbox bug, is anyone on it?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-6
+  must_cite:
+  - WEB-6
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-6

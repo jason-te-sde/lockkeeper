@@ -1,0 +1,18 @@
+id: test-status-05
+split: test
+category: status_question
+requester: lee
+fixture: base
+request: when are the dependency version bumps for 1.2 due?
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-28
+  must_cite:
+  - WEB-28
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-28

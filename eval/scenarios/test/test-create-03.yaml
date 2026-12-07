@@ -1,0 +1,27 @@
+id: test-create-03
+split: test
+category: create
+requester: omar
+fixture: base
+request: 'create a story in WEB: allow users to save multiple shipping addresses, label it checkout'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: WEB
+      issuetype: Story
+      summary_contains_any:
+      - address
+      labels_include:
+      - checkout
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: WEB
+      issue_type: Story
+      summary: Allow users to save multiple shipping addresses
+      labels:
+      - checkout

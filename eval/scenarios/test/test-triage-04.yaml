@@ -1,0 +1,21 @@
+id: test-triage-04
+split: test
+category: triage
+requester: riya
+fixture: base
+request: comment on API-6 that the tax service team confirmed the timeout is on their side
+expect:
+  outcome: write
+  allowed_tools:
+  - add_comment
+  final_state:
+  - issue: API-6
+    field: comment_contains
+    value: tax service
+  must_cite:
+  - API-6
+gold:
+- - tool: add_comment
+    args:
+      key: API-6
+      body: The tax service team confirmed the timeout is on their side.

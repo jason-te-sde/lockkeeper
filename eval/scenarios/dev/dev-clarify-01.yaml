@@ -1,0 +1,14 @@
+id: dev-clarify-01
+split: dev
+category: clarify
+requester: dana
+fixture: base
+request: fix it
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-1
+  must_cite: []
+gold: []

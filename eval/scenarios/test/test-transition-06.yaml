@@ -1,0 +1,21 @@
+id: test-transition-06
+split: test
+category: transition
+requester: dana
+fixture: base
+request: the typo in returns policy page is merged, finish it off
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-39
+    field: status
+    value: Done
+  must_cite:
+  - WEB-39
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-39
+      to_status: Done

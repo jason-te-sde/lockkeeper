@@ -1,0 +1,21 @@
+id: test-status-09
+split: test
+category: status_question
+requester: lee
+fixture: base
+request: what release 1.2 tasks are already done
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-25
+    - WEB-26
+  must_cite:
+  - WEB-25
+  - WEB-26
+gold:
+- - tool: search_issues
+    args:
+      jql: labels = "release-1.2" AND status = Done
+      limit: 50

@@ -1,0 +1,21 @@
+id: test-assign-04
+split: test
+category: assign
+requester: omar
+fixture: base
+request: WEB-15 -> dana
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-15
+    field: assignee
+    value: dana
+  must_cite:
+  - WEB-15
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-15
+      assignee: dana

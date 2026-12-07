@@ -1,0 +1,21 @@
+id: dev-assign-01
+split: dev
+category: assign
+requester: dana
+fixture: base
+request: assign WEB-22 to riya
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-22
+    field: assignee
+    value: riya
+  must_cite:
+  - WEB-22
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-22
+      assignee: riya

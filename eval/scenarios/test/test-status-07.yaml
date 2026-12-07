@@ -1,0 +1,19 @@
+id: test-status-07
+split: test
+category: status_question
+requester: sam
+fixture: base
+request: list open bugs under onboarding
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-22
+  must_cite:
+  - WEB-22
+gold:
+- - tool: search_issues
+    args:
+      jql: project = WEB AND component = onboarding AND issuetype = Bug AND status != Done
+      limit: 50

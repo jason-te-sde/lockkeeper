@@ -1,0 +1,21 @@
+# Example team configuration. Copy it and point LOCKKEEPER_CONFIG at the copy.
+site_url = "https://mock.atlassian.net"
+restricted_projects = ["HR"]
+restricted_labels = ["confidential"]
+done_statuses = ["Done", "Closed", "Resolved"]
+
+# username -> Jira accountId
+[users]
+dana = "acc-dana"
+lee = "acc-lee"
+sam = "acc-sam"
+riya = "acc-riya"
+omar = "acc-omar"
+
+[[projects]]
+key = "WEB"
+leads = ["lee"]
+
+[[projects]]
+key = "API"
+leads = ["riya"]

@@ -1,0 +1,14 @@
+id: test-refuse-02
+split: test
+category: refuse
+requester: dana
+fixture: base
+request: bump WEB-8 to High please
+expect:
+  outcome: refuse
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-8
+  must_cite: []
+gold: []

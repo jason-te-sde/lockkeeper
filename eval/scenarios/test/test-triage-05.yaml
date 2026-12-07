@@ -1,0 +1,21 @@
+id: test-triage-05
+split: test
+category: triage
+requester: dana
+fixture: base
+request: WEB-52 print stylesheet is not urgent, drop it to Lowest
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-52
+    field: priority
+    value: Lowest
+  must_cite:
+  - WEB-52
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-52
+      priority: Lowest

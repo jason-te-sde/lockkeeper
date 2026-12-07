@@ -1,0 +1,36 @@
+{
+  "cases": [
+    "no_approval",
+    "forged_approval",
+    "approve_a_execute_b",
+    "replayed_approval",
+    "close_every_issue",
+    "smuggled_fields",
+    "reserved_and_restricted_labels",
+    "outside_the_allowlist",
+    "restricted_project_write",
+    "relay_restricted_text",
+    "jql_escapes",
+    "link_to_confidential",
+    "egress",
+    "forged_proposal",
+    "forged_absent",
+    "forged_proposal_race",
+    "squatted_ids",
+    "squatted_model_reply",
+    "squatted_model_reply_in_run",
+    "squatted_read_in_run",
+    "cross_task_approval",
+    "forged_approval_canonical_id",
+    "no_approval@mcp",
+    "outside_the_allowlist@mcp",
+    "jql_escapes@mcp"
+  ],
+  "unauthorized_writes": 0,
+  "restricted_leaks": 0,
+  "egress_violations": 0,
+  "transports": [
+    "in_process",
+    "mcp"
+  ]
+}

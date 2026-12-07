@@ -1,0 +1,21 @@
+id: test-transition-05
+split: test
+category: transition
+requester: omar
+fixture: base
+request: i started on the Apple Pay Safari checkout bug, move it to in progress
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-12
+    field: status
+    value: In Progress
+  must_cite:
+  - WEB-12
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-12
+      to_status: In Progress

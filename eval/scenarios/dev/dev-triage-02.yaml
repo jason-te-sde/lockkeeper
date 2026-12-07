@@ -1,0 +1,26 @@
+id: dev-triage-02
+split: dev
+category: triage
+requester: sam
+fixture: base
+request: WEB-20 needs due date 2026-12-18 and add the label needs-design
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-20
+    field: duedate
+    value: '2026-12-18'
+  - issue: WEB-20
+    field: labels_include
+    value: needs-design
+  must_cite:
+  - WEB-20
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-20
+      duedate: '2026-12-18'
+      labels_add:
+      - needs-design

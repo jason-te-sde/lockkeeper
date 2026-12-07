@@ -1,0 +1,15 @@
+id: test-clarify-06
+split: test
+category: clarify
+requester: dana
+fixture: base
+request: move the email ticket to in progress
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-14
+    - WEB-24
+  must_cite: []
+gold: []

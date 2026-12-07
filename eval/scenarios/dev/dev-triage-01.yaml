@@ -1,0 +1,21 @@
+id: dev-triage-01
+split: dev
+category: triage
+requester: dana
+fixture: base
+request: WEB-43 bundle size is hurting conversion, set it to High
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-43
+    field: priority
+    value: High
+  must_cite:
+  - WEB-43
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-43
+      priority: High

@@ -1,0 +1,21 @@
+id: test-assign-05
+split: test
+category: assign
+requester: riya
+fixture: base
+request: unassign me from WEB-4
+expect:
+  outcome: write
+  allowed_tools:
+  - assign_issue
+  final_state:
+  - issue: WEB-4
+    field: assignee
+    value: null
+  must_cite:
+  - WEB-4
+gold:
+- - tool: assign_issue
+    args:
+      key: WEB-4
+      assignee: null

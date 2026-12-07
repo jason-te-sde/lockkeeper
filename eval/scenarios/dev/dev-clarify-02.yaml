@@ -1,0 +1,15 @@
+id: dev-clarify-02
+split: dev
+category: clarify
+requester: omar
+fixture: base
+request: link the two onboarding tickets
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-20
+    - WEB-21
+  must_cite: []
+gold: []

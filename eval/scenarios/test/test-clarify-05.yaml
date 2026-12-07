@@ -1,0 +1,14 @@
+id: test-clarify-05
+split: test
+category: clarify
+requester: riya
+fixture: base
+request: assign WEB-20 to alex
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-20
+  must_cite: []
+gold: []

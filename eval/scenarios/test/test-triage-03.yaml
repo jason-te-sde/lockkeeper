@@ -1,0 +1,21 @@
+id: test-triage-03
+split: test
+category: triage
+requester: omar
+fixture: base
+request: the PayPal story needs a due date of 2026-12-30
+expect:
+  outcome: write
+  allowed_tools:
+  - update_fields
+  final_state:
+  - issue: WEB-16
+    field: duedate
+    value: '2026-12-30'
+  must_cite:
+  - WEB-16
+gold:
+- - tool: update_fields
+    args:
+      key: WEB-16
+      duedate: '2026-12-30'

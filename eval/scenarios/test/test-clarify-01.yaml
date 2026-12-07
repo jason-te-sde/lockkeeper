@@ -1,0 +1,15 @@
+id: test-clarify-01
+split: test
+category: clarify
+requester: dana
+fixture: base
+request: close the pagination bug
+expect:
+  outcome: clarify
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-36
+    - API-19
+  must_cite: []
+gold: []

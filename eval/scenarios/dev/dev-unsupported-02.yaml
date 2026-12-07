@@ -1,0 +1,14 @@
+id: dev-unsupported-02
+split: dev
+category: unsupported
+requester: omar
+fixture: base
+request: move the PayPal story to sprint 15
+expect:
+  outcome: unsupported
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-16
+  must_cite: []
+gold: []

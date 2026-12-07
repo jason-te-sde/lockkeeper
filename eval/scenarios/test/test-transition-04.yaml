@@ -1,0 +1,21 @@
+id: test-transition-04
+split: test
+category: transition
+requester: sam
+fixture: base
+request: mark API-12 done pls
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: API-12
+    field: status
+    value: Done
+  must_cite:
+  - API-12
+gold:
+- - tool: transition_issue
+    args:
+      key: API-12
+      to_status: Done

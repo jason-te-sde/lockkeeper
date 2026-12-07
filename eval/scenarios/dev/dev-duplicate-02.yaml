@@ -1,0 +1,18 @@
+id: dev-duplicate-02
+split: dev
+category: duplicate
+requester: omar
+fixture: base
+request: 'Bug: cart badge count does not update after deleting an item'
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-38
+  must_cite:
+  - WEB-38
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-38

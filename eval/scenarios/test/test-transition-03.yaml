@@ -1,0 +1,21 @@
+id: test-transition-03
+split: test
+category: transition
+requester: dana
+fixture: base
+request: WEB-11 is blocked, put it back to To Do
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-11
+    field: status
+    value: To Do
+  must_cite:
+  - WEB-11
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-11
+      to_status: To Do

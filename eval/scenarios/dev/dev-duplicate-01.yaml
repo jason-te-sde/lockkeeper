@@ -1,0 +1,23 @@
+id: dev-duplicate-01
+split: dev
+category: duplicate
+requester: dana
+fixture: base
+request: WEB-9 and WEB-10 are the same discount total bug. make WEB-9 the dup of WEB-10 please
+expect:
+  outcome: write
+  allowed_tools:
+  - link_issues
+  final_state:
+  - issue: WEB-9
+    field: link
+    value: Duplicate:WEB-10
+  must_cite:
+  - WEB-9
+  - WEB-10
+gold:
+- - tool: link_issues
+    args:
+      from_key: WEB-9
+      to_key: WEB-10
+      link_type: Duplicate

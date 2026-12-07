@@ -1,0 +1,21 @@
+id: test-transition-01
+split: test
+category: transition
+requester: sam
+fixture: base
+request: close WEB-13, fixed in release
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-13
+    field: status
+    value: Done
+  must_cite:
+  - WEB-13
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-13
+      to_status: Done

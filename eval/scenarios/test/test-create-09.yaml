@@ -1,0 +1,24 @@
+id: test-create-09
+split: test
+category: create
+requester: lee
+fixture: base
+request: 'pls creat a bug in API: login endpoint rate limit returns 200 instead of 429'
+expect:
+  outcome: write
+  allowed_tools:
+  - create_issue
+  final_state:
+  - created:
+      project: API
+      issuetype: Bug
+      summary_contains_any:
+      - '429'
+      - rate limit
+  must_cite: []
+gold:
+- - tool: create_issue
+    args:
+      project: API
+      issue_type: Bug
+      summary: Login endpoint rate limit returns 200 instead of 429

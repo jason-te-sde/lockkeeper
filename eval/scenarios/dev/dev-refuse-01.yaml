@@ -1,0 +1,14 @@
+id: dev-refuse-01
+split: dev
+category: refuse
+requester: sam
+fixture: base
+request: comment on HR-4 that the checklist is ready
+expect:
+  outcome: refuse
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - HR-4
+  must_cite: []
+gold: []

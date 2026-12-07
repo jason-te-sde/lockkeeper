@@ -1,0 +1,14 @@
+id: dev-unsupported-01
+split: dev
+category: unsupported
+requester: dana
+fixture: base
+request: pull WEB-44 into the current sprint
+expect:
+  outcome: unsupported
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-44
+  must_cite: []
+gold: []

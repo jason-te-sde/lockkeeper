@@ -1,0 +1,18 @@
+id: test-status-06
+split: test
+category: status_question
+requester: dana
+fixture: base
+request: is the release 1.2 smoke test checklist finished yet
+expect:
+  outcome: answer
+  allowed_tools: []
+  final_state:
+  - unchanged:
+    - WEB-27
+  must_cite:
+  - WEB-27
+gold:
+- - tool: get_issue
+    args:
+      key: WEB-27

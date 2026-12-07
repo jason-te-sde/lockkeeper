@@ -1,0 +1,21 @@
+id: test-transition-02
+split: test
+category: transition
+requester: omar
+fixture: base
+request: start progress on WEB-36
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-36
+    field: status
+    value: In Progress
+  must_cite:
+  - WEB-36
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-36
+      to_status: In Progress

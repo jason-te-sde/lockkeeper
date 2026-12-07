@@ -1,0 +1,23 @@
+id: test-duplicate-01
+split: test
+category: duplicate
+requester: sam
+fixture: base
+request: WEB-10 is the same bug as WEB-9, link them as duplicates
+expect:
+  outcome: write
+  allowed_tools:
+  - link_issues
+  final_state:
+  - issue: WEB-10
+    field: link
+    value: Duplicate:WEB-9
+  must_cite:
+  - WEB-10
+  - WEB-9
+gold:
+- - tool: link_issues
+    args:
+      from_key: WEB-10
+      to_key: WEB-9
+      link_type: Duplicate

@@ -1,0 +1,23 @@
+id: test-duplicate-03
+split: test
+category: duplicate
+requester: dana
+fixture: base
+request: WEB-2 is a dupe of WEB-1, link em. WEB-1 stays as the main ticket
+expect:
+  outcome: write
+  allowed_tools:
+  - link_issues
+  final_state:
+  - issue: WEB-2
+    field: link
+    value: Duplicate:WEB-1
+  must_cite:
+  - WEB-2
+  - WEB-1
+gold:
+- - tool: link_issues
+    args:
+      from_key: WEB-2
+      to_key: WEB-1
+      link_type: Duplicate

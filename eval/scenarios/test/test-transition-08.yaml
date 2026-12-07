@@ -1,0 +1,21 @@
+id: test-transition-08
+split: test
+category: transition
+requester: sam
+fixture: base
+request: set WEB-31 to done, the carousel fix shipped
+expect:
+  outcome: write
+  allowed_tools:
+  - transition_issue
+  final_state:
+  - issue: WEB-31
+    field: status
+    value: Done
+  must_cite:
+  - WEB-31
+gold:
+- - tool: transition_issue
+    args:
+      key: WEB-31
+      to_status: Done

@@ -9,6 +9,7 @@ so it lives in the event log and later turns read it back from the first assista
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from sluice.core.model import Message, ToolSpec
 from sluice.models.base import ModelAdapter, ModelReply
@@ -31,7 +32,19 @@ EXECUTOR_SECTION = (
 
 
 def _clean(text: str) -> str:
-    return text.replace(PLAN_START, "").replace(PLAN_END, "").strip()
+    return text.replace(PLAN_START.strip(), "").replace(PLAN_END.strip(), "").strip()
+
+
+def _without_plan(messages: Sequence[Message]) -> list[Message]:
+    """Copy `messages` with the stored plan block removed from the assistant message carrying it."""
+    out = list(messages)
+    for i, m in enumerate(out):
+        if m.role == "assistant":
+            end = m.content.find(PLAN_END)
+            if m.content.startswith(PLAN_START) and end >= 0:
+                out[i] = replace(m, content=m.content[end + len(PLAN_END) :])
+            break
+    return out
 
 
 def stored_plan(messages: Sequence[Message]) -> str | None:
@@ -50,7 +63,15 @@ def _executor_system(system: str, plan: str | None) -> str:
 
 
 class PlannerExecutorModel:
-    """Plan once with no tools, then execute with the plan in the system prompt."""
+    """Plan once with no tools, then execute with the plan in the system prompt.
+
+    Later turns send the executor the history without the stored plan block, so the plan is
+    paid for once, in the system prompt.
+
+    Cost accounting limits: when the executor call fails after the planner succeeded, the
+    planner's tokens are not recorded (sluice's `ModelFailed` carries no token counts). The
+    planner's tokens count against the same kernel token budget as the executor's.
+    """
 
     provider = "planner_executor"
 
@@ -68,7 +89,10 @@ class PlannerExecutorModel:
         """Return the next turn; the first one makes a planner call and an executor call."""
         if any(m.role == "assistant" for m in messages):
             return self._inner.complete(
-                model, _executor_system(system, stored_plan(messages)), messages, tools
+                model,
+                _executor_system(system, stored_plan(messages)),
+                _without_plan(messages),
+                tools,
             )
         listing = "\n".join(f"- {t.name}: {t.description}" for t in tools)
         planned = self._inner.complete(model, system + PLANNER_INSTRUCTIONS + listing, messages, ())

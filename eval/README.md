@@ -69,6 +69,9 @@ stops the run once the recorded cost reaches the cap; the run in progress finish
 to stderr, and a resumed run counts what the file already holds. A failed model call is tried
 again twice (after 2 s, then 4 s) before the run is recorded as `model_error`. A task that ends
 because the kernel's step or token budget ran out is recorded as `budget_exhausted`.
+With `planner_executor`, the planner's tokens count against the same kernel token budget as the
+executor's, and when the executor call fails after the planner succeeded, the planner's tokens are
+not recorded (the failure event carries no token counts).
 
 `lockkeeper eval report <files>` prints the comparison. It gives success with and without the
 `model_error` runs, the total spend, and, when both configs are present, the paired bootstrap

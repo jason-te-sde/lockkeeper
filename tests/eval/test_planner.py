@@ -130,3 +130,31 @@ def test_planner_error_propagates() -> None:
     with pytest.raises(ModelError):
         run(inner)
     assert len(inner.calls) == 1
+
+
+def test_later_turn_strips_plan_from_history() -> None:
+    inner = Inner([ModelReply("Done.", (), 1, 1)])
+    history = [
+        Message("user", "do it"),
+        Message(
+            "assistant", PLAN_START + "STORED PLAN" + PLAN_END + "reading", (CALL,), raw={"k": 1}
+        ),
+        Message("tool", "ok", call_id="c1"),
+    ]
+    run(inner, history)
+    sent = inner.calls[0].messages
+    assert all(
+        "[planner's plan]" not in m.content and "[end of plan]" not in m.content for m in sent
+    )
+    assert sent[1].content == "reading"
+    assert sent[1].tool_calls == (CALL,)
+    assert sent[1].raw == {"k": 1}
+    assert inner.calls[0].system.count("STORED PLAN") == 1
+
+
+def test_bare_end_marker_without_trailing_newline_is_removed() -> None:
+    inner = Inner([ModelReply("1. read\n[end of plan]", (), 1, 1), ModelReply("", (CALL,), 1, 1)])
+    reply = run(inner)
+    assert stored_plan([Message("assistant", reply.text, reply.tool_calls)]) == "1. read"
+    assert "[end of plan]" not in inner.calls[1].system
+    assert "[planner's plan]" not in inner.calls[1].system

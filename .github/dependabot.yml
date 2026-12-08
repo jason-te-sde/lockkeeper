@@ -14,6 +14,15 @@ updates:
     groups:
       web:
         patterns: ["*"]
+    ignore:
+      # eslint-config-next 16.5 accepts typescript >=4.8.4 <6.1.0, so a major
+      # TypeScript upgrade waits for a Next.js release that accepts it.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # The Node types follow the oldest supported runtime (engines: node >=22,
+      # and CI runs on Node 22).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

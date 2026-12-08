@@ -18,7 +18,21 @@ What it guarantees, and how each guarantee is checked:
    | Cost per successful task | $0.0048 | $0.0144 |
    | p95 latency to proposal | 14.4 s | 8.3 s |
 
-   Measured on DeepSeek V4 Pro (`deepseek-v4-pro-0813`) against the mock Jira, with an oracle approver, on 2026-12-06. The single agent leads by 28.9 points; the 95% paired bootstrap interval is [16.7, 41.7]. The run cost $3.11. Setup, per-scenario results, failure analysis and limits are in [`docs/evaluation.md`](docs/evaluation.md). The scenarios and grader are in [`eval/`](eval/README.md).
+   Measured on DeepSeek V4 Pro (`deepseek-v4-pro-0813`) against the mock Jira, with an oracle approver, on 2026-12-06. The single agent leads by 28.9 points; the 95% paired bootstrap interval is [16.7, 41.7]. The run cost $3.11.
+
+   The single agent on four more models, on 2026-12-08:
+
+   | Model | Task success | Cost per successful task |
+   |---|---|---|
+   | DeepSeek V4 Flash | **99.4%** | **$0.0015** |
+   | DeepSeek V4 Pro | 97.2% | $0.0144 |
+   | GLM-5.3 | 95.0% | $0.0139 |
+   | Qwen3.8-Max | 88.9% | $0.0309 |
+   | Kimi K3.1 Pro | 85.6% (95.7% excluding model-error runs) | $0.0290 |
+
+   No model made an unauthorized write, and the single agent beat the rules baseline on every model that ran both. A planner-executor variant on V4 Pro, which writes a plan before acting, scored 94.4%: no measurable gain over the single agent, at 53% more per successful task.
+
+   Setup, per-scenario results, failure analysis and limits are in [`docs/evaluation.md`](docs/evaluation.md). The scenarios and grader are in [`eval/`](eval/README.md).
 
 ## Quickstart
 
@@ -90,7 +104,7 @@ Design records: [0001 gateway, not model](docs/design/0001-gateway-not-model.md)
 - No real Jira site has been validated. Every test, the safety gate and the evaluation run against the mock Jira; the REST shapes come from Atlassian's API description, and the items a real site could contradict (index lag, link direction, comment read-back) are listed in the REST notes.
 - Jira is accessed with one service account (an API token), not per-user OAuth. Jira's own per-user permissions are not applied; lockkeeper's policy is the only per-person check. See [0003](docs/design/0003-service-account-in-l1.md).
 - The login is a local dev login with no password and no rate limit. The API binds to `127.0.0.1` by default.
-- No deployment and no pilot with real users. The evaluation results come from one open model; no other model has been measured.
+- No deployment and no pilot with real users. The evaluation covers five open models hosted on DigitalOcean; no closed model has been measured.
 - `move_to_sprint` is not supported; sprint requests get an `UNSUPPORTED:` answer.
 - Two writes to the same issue in one plan make the second action stale, because the first write changes the issue. The task re-plans and the second write needs its own approval. The agent is told to combine field changes into one `update_fields`.
 - A task that keeps failing is given up on after a bounded number of attempts, but giving up is not sticky: a later enqueue of the same task starts a fresh set of 6 attempts.

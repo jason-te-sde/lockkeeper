@@ -32,6 +32,7 @@ from sluice.models.base import ModelAdapter, ModelError, ModelReply
 from sluice.models.scripted import ScriptedModel
 from sluice.store.memory import MemoryStore
 
+from lockkeeper.agent.planner import PlannerExecutorModel
 from lockkeeper.agent.rules import RulesModel
 from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.eval.grade import AppliedWrite, Grade, RunRecord, StopReason, grade
@@ -48,7 +49,7 @@ from lockkeeper.mockjira.fixtures import load_fixture
 from lockkeeper.safety.audit import unauthorized_writes
 from lockkeeper.service import Lockkeeper
 
-type Config = Literal["rules", "single_agent", "gold"]
+type Config = Literal["rules", "single_agent", "planner_executor", "gold"]
 type ModelFactory = Callable[[Scenario], ModelAdapter]
 
 DEFAULT_CONFIG = Path("lockkeeper.example.toml")
@@ -168,6 +169,8 @@ def _model(
     if factory is None:
         raise ValueError(f"config {config!r} needs a model factory")
     base = RetryingModel(factory(scenario), sleep)
+    if config == "planner_executor":
+        return PlannerExecutorModel(base)
     if config != "rules":
         return base
     return RulesModel(
@@ -373,7 +376,8 @@ def run_eval(
     Each run gets a fresh mock Jira, store and service, and is driven until the task is
     terminal or `max_rounds` approval rounds have passed. `gold` replays each scenario's gold
     calls with a scripted model and never calls `model_factory`. `rules` wraps the factory's
-    model as the slot extractor of `RulesModel`; `single_agent` uses it directly.
+    model as the slot extractor of `RulesModel`; `single_agent` uses it directly;
+    `planner_executor` wraps it in `PlannerExecutorModel`, one planning call before the agent.
 
     Each line is written and flushed as its run finishes, so a crash keeps the earlier runs.
 

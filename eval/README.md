@@ -62,7 +62,7 @@ requester; a write scenario that needs one therefore has a requester who is not 
 
 ## Running and reporting
 
-`lockkeeper eval run --split <dev|test> --config <rules|single_agent|gold> --model <id> --out <dir>`
+`lockkeeper eval run --split <dev|test> --config <rules|single_agent|planner_executor|gold> --model <id> --out <dir>`
 writes one results file per config, model and split. It never overwrites an existing file: pass
 `--resume` to skip the (scenario, repeat) pairs already recorded and append the rest. `--max-usd`
 stops the run once the recorded cost reaches the cap; the run in progress finishes and a note goes
@@ -72,7 +72,8 @@ because the kernel's step or token budget ran out is recorded as `budget_exhaust
 
 `lockkeeper eval report <files>` prints the comparison. It gives success with and without the
 `model_error` runs, the total spend, and, when both configs are present, the paired bootstrap
-difference of rules minus single_agent over scenarios. It refuses two files for one config.
+difference of rules minus single_agent, and of planner_executor minus single_agent, over
+scenarios. It refuses two files for one config.
 
 ## Known limits
 

@@ -194,3 +194,36 @@ def test_a_second_run_refuses_to_overwrite_unless_resumed(
     assert "--resume" in capsys.readouterr().err
     assert main(_gold_argv(root, out, "--resume")) == 0
     assert len((out / "eval-gold-m-dev.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_the_planner_executor_config_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "scenarios"
+    (root / "dev").mkdir(parents=True)
+    (root / "dev" / "a.yaml").write_text(SCENARIO, encoding="utf-8")
+    monkeypatch.delenv("DO_MODEL_ACCESS_KEY", raising=False)
+    code = main(
+        [
+            "eval",
+            "run",
+            "--split",
+            "dev",
+            "--config",
+            "planner_executor",
+            "--model",
+            "m",
+            "--repeats",
+            "1",
+            "--out",
+            str(tmp_path / "r"),
+            "--scenarios-root",
+            str(root),
+            "--fixtures-root",
+            str(BASE_FIXTURE.parent),
+            "--team-config",
+            str(EXAMPLE_CONFIG),
+        ]
+    )
+    assert code == 2  # past the parser, stopped by the missing key
+    assert "DO_MODEL_ACCESS_KEY" in capsys.readouterr().err

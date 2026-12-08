@@ -67,7 +67,9 @@ def _eval_parser(sub: Any) -> None:
     steps = evaluate.add_subparsers(dest="eval_command", required=True)
     run = steps.add_parser("run", help="run a split of scenarios against one configuration")
     run.add_argument("--split", choices=("dev", "test"), required=True)
-    run.add_argument("--config", choices=("rules", "single_agent", "gold"), required=True)
+    run.add_argument(
+        "--config", choices=("rules", "single_agent", "planner_executor", "gold"), required=True
+    )
     run.add_argument("--model", required=True, help="model id")
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--out", type=Path, required=True, help="directory for the results file")

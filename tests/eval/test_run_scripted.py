@@ -614,3 +614,22 @@ def test_a_model_error_that_is_not_transient_is_not_retried() -> None:
     with pytest.raises(ModelError):
         RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
     assert (inner.calls, waits) == (1, [])
+
+
+def test_planner_executor_runs_a_scenario_with_a_scripted_model(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [
+                ModelReply("1. update WEB-6 priority to Low", (), 100, 10),
+                ModelReply(
+                    "", (call("w1", "update_fields", key="WEB-6", priority="Low"),), 200, 20
+                ),
+                ModelReply("Lowered the priority of WEB-6 to Low.", (), 50, 5),
+            ]
+        )
+
+    (line,) = go([TRIAGE], tmp_path, "planner_executor", factory)
+    assert line["success"], line["failures"]
+    assert line["config"] == "planner_executor"
+    assert line["input_tokens"] == 350
+    assert line["output_tokens"] == 35

@@ -11,9 +11,9 @@ from sluice.models.base import ModelAdapter, ModelError, ModelReply
 from sluice.models.scripted import ScriptedModel
 
 from conftest import BASE_FIXTURE, EXAMPLE_CONFIG
-from lockkeeper.eval.run import run_eval
+from lockkeeper.eval.run import MAX_RESUMES, run_eval
 from lockkeeper.eval.scenario import Scenario
-from lockkeeper.service import Lockkeeper
+from lockkeeper.service import LEASE_TTL_MS, Lockkeeper
 
 KB_ROOT = EXAMPLE_CONFIG.parent
 
@@ -633,3 +633,59 @@ def test_planner_executor_runs_a_scenario_with_a_scripted_model(tmp_path: Path) 
     assert line["config"] == "planner_executor"
     assert line["input_tokens"] == 350
     assert line["output_tokens"] == 35
+
+
+class JumpingClock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.ms = 1_700_000_000_000
+
+    def now_ms(self) -> int:
+        return self.ms
+
+
+class SlowModel:
+    """Every call takes longer than the worker lease, then answers from the script."""
+
+    provider = "slow"
+
+    def __init__(self, clock: JumpingClock, replies: list[ModelReply], *, forever: bool) -> None:
+        self.clock = clock
+        self.replies = replies
+        self.forever = forever
+
+    def complete(self, model: str, system: str, messages: Any, tools: Any) -> ModelReply:
+        del model, system, messages, tools
+        self.clock.ms += LEASE_TTL_MS + 1
+        return self.replies[0] if self.forever else self.replies.pop(0)
+
+
+def test_run_resumes_after_the_worker_lease_expires(tmp_path: Path) -> None:
+    clock = JumpingClock()
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return SlowModel(
+            clock,
+            [
+                reply(call("r1", "get_issue", key="WEB-3")),
+                reply(text="WEB-3 is in progress."),
+            ],
+            forever=False,
+        )
+
+    (line,) = go([STATUS], tmp_path, "single_agent", factory, clock=clock)
+    assert line["stop"] == "done"
+    assert line["success"], line["failures"]
+    assert line["resumes"] >= 1
+
+
+def test_run_stops_resuming_after_max_resumes(tmp_path: Path) -> None:
+    clock = JumpingClock()
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return SlowModel(clock, [reply(call("r1", "get_issue", key="WEB-3"))], forever=True)
+
+    (line,) = go([STATUS], tmp_path, "single_agent", factory, clock=clock)
+    assert line["resumes"] == MAX_RESUMES
+    assert not line["success"]

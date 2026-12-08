@@ -68,7 +68,9 @@ writes one results file per config, model and split. It never overwrites an exis
 stops the run once the recorded cost reaches the cap; the run in progress finishes and a note goes
 to stderr, and a resumed run counts what the file already holds. A failed model call is tried
 again twice (after 2 s, then 4 s) before the run is recorded as `model_error`. A task that ends
-because the kernel's step or token budget ran out is recorded as `budget_exhausted`.
+because the kernel's step or token budget ran out is recorded as `budget_exhausted`. A run whose
+worker lease expired during a slow model call is resumed, as the service's runner does, at most 3
+times, and the count is recorded as `resumes`.
 With `planner_executor`, the planner's tokens count against the same kernel token budget as the
 executor's, and when the executor call fails after the planner succeeded, the planner's tokens are
 not recorded (the failure event carries no token counts).

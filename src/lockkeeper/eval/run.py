@@ -57,7 +57,7 @@ DEFAULT_CONFIG = Path("lockkeeper.example.toml")
 DEFAULT_FIXTURES = Path("eval/fixtures")
 MAX_ROUNDS = 8
 # Re-runs of a task whose worker lease expired during a slow model call, per run.
-MAX_RESUMES = 3
+MAX_RESUMES = 10
 _RESUMABLE = frozenset({TaskStatus.NEW, TaskStatus.RUNNING, TaskStatus.EXECUTING})
 BINDING_KEY = b"eval-binding-key-eval-binding-ke"
 EXECUTE_TIMEOUT_MS = 20_000
@@ -125,14 +125,15 @@ def gold_replies(scenario: Scenario) -> list[ModelReply]:
 
 
 class RetryingModel:
-    """Wraps a model adapter: a transient failure is tried again, with backoff, up to three tries.
+    """Wraps a model adapter: a transient failure is tried again, with backoff, up to six tries.
 
-    Delays are 2 s, then 4 s. The error that finally escapes is marked not transient, so the
-    worker's own immediate retries do not multiply these.
+    Delays are 2, 4, 8, 16 and 32 s, so a platform overload of up to about a minute is ridden
+    out. The error that finally escapes is marked not transient, so the worker's own immediate
+    retries do not multiply these.
     """
 
-    TRIES = 3
-    DELAYS = (2.0, 4.0)
+    TRIES = 6
+    DELAYS = (2.0, 4.0, 8.0, 16.0, 32.0)
 
     def __init__(self, inner: ModelAdapter, sleep: Callable[[float], None] = time.sleep) -> None:
         """Wrap `inner`; `sleep` is injectable so tests do not wait."""
@@ -405,8 +406,9 @@ def run_eval(
     already in it are skipped and the rest are appended; a last line cut off by a crash is
     dropped first.
 
-    A live model's transient `ModelError` is retried twice with a 2 s then 4 s backoff
-    (`RetryingModel`) before it becomes a `model_error` run; `sleep` replaces the wait in tests.
+    A live model's transient `ModelError` is retried five times with a 2, 4, 8, 16 then 32 s
+    backoff (`RetryingModel`) before it becomes a `model_error` run; `sleep` replaces the wait in
+    tests.
 
     With `max_usd`, the run stops once the recorded `cost_usd` (earlier runs in a resumed file
     included) reaches the cap. The run in progress finishes, and a note goes to stderr.

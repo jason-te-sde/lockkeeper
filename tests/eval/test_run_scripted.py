@@ -573,14 +573,24 @@ def test_a_model_error_is_retried_with_backoff_then_succeeds() -> None:
     assert model.provider == "flaky"
 
 
-def test_a_model_error_that_keeps_coming_is_raised_after_three_tries() -> None:
+def test_a_model_error_that_keeps_coming_is_raised_after_six_tries() -> None:
     from lockkeeper.eval.run import RetryingModel
 
     waits: list[float] = []
     inner = _Flaky(10)
     with pytest.raises(ModelError):
         RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
-    assert (inner.calls, waits) == (3, [2.0, 4.0])
+    assert (inner.calls, waits) == (6, [2.0, 4.0, 8.0, 16.0, 32.0])
+
+
+def test_an_overload_that_lasts_half_a_minute_is_ridden_out() -> None:
+    from lockkeeper.eval.run import RetryingModel
+
+    waits: list[float] = []
+    inner = _Flaky(5)
+    model = RetryingModel(inner, sleep=waits.append)
+    assert model.complete("m", "", [], []).text.startswith("CLARIFY")
+    assert (inner.calls, waits) == (6, [2.0, 4.0, 8.0, 16.0, 32.0])
 
 
 def test_the_eval_retries_a_flaky_model_before_calling_the_run_a_model_error(

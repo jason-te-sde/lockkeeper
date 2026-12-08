@@ -116,21 +116,23 @@ def _rates(rows: Sequence[Result], config: str, model: str) -> dict[str, float]:
 
 
 def _paired(rows: Sequence[Result]) -> list[str]:
-    """One line per model that ran both configs; configs of different models are not paired."""
+    """One line per model and config pair that both ran; models are never paired with each other."""
     out: list[str] = []
     for model in sorted({r.model for r, _, _ in rows}):
-        rules, single = _rates(rows, "rules", model), _rates(rows, "single_agent", model)
-        if not rules or not single:
-            continue
-        point, (low, high), n = paired_difference(rules, single)
-        if n == 0:
-            continue
-        out += [
-            f"Rules minus single_agent success rate ({model}): {point * 100:+.1f} points "
-            f"[{low * 100:+.1f}, {high * 100:+.1f}] (95% paired bootstrap over {n} scenarios, "
-            "10,000 resamples, the same seed).",
-            "",
-        ]
+        single = _rates(rows, "single_agent", model)
+        for config, label in (("rules", "Rules"), ("planner_executor", "planner_executor")):
+            other = _rates(rows, config, model)
+            if not other or not single:
+                continue
+            point, (low, high), n = paired_difference(other, single)
+            if n == 0:
+                continue
+            out += [
+                f"{label} minus single_agent success rate ({model}): {point * 100:+.1f} points "
+                f"[{low * 100:+.1f}, {high * 100:+.1f}] (95% paired bootstrap over {n} scenarios, "
+                "10,000 resamples, the same seed).",
+                "",
+            ]
     return out
 
 

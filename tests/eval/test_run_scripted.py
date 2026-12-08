@@ -11,9 +11,9 @@ from sluice.models.base import ModelAdapter, ModelError, ModelReply
 from sluice.models.scripted import ScriptedModel
 
 from conftest import BASE_FIXTURE, EXAMPLE_CONFIG
-from lockkeeper.eval.run import run_eval
+from lockkeeper.eval.run import MAX_RESUMES, run_eval
 from lockkeeper.eval.scenario import Scenario
-from lockkeeper.service import Lockkeeper
+from lockkeeper.service import LEASE_TTL_MS, Lockkeeper
 
 KB_ROOT = EXAMPLE_CONFIG.parent
 
@@ -573,14 +573,24 @@ def test_a_model_error_is_retried_with_backoff_then_succeeds() -> None:
     assert model.provider == "flaky"
 
 
-def test_a_model_error_that_keeps_coming_is_raised_after_three_tries() -> None:
+def test_a_model_error_that_keeps_coming_is_raised_after_six_tries() -> None:
     from lockkeeper.eval.run import RetryingModel
 
     waits: list[float] = []
     inner = _Flaky(10)
     with pytest.raises(ModelError):
         RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
-    assert (inner.calls, waits) == (3, [2.0, 4.0])
+    assert (inner.calls, waits) == (6, [2.0, 4.0, 8.0, 16.0, 32.0])
+
+
+def test_an_overload_that_lasts_half_a_minute_is_ridden_out() -> None:
+    from lockkeeper.eval.run import RetryingModel
+
+    waits: list[float] = []
+    inner = _Flaky(5)
+    model = RetryingModel(inner, sleep=waits.append)
+    assert model.complete("m", "", [], []).text.startswith("CLARIFY")
+    assert (inner.calls, waits) == (6, [2.0, 4.0, 8.0, 16.0, 32.0])
 
 
 def test_the_eval_retries_a_flaky_model_before_calling_the_run_a_model_error(
@@ -614,3 +624,78 @@ def test_a_model_error_that_is_not_transient_is_not_retried() -> None:
     with pytest.raises(ModelError):
         RetryingModel(inner, sleep=waits.append).complete("m", "", [], [])
     assert (inner.calls, waits) == (1, [])
+
+
+def test_planner_executor_runs_a_scenario_with_a_scripted_model(tmp_path: Path) -> None:
+    def factory(_: Scenario) -> ModelAdapter:
+        return ScriptedModel(
+            [
+                ModelReply("1. update WEB-6 priority to Low", (), 100, 10),
+                ModelReply(
+                    "", (call("w1", "update_fields", key="WEB-6", priority="Low"),), 200, 20
+                ),
+                ModelReply("Lowered the priority of WEB-6 to Low.", (), 50, 5),
+            ]
+        )
+
+    (line,) = go([TRIAGE], tmp_path, "planner_executor", factory)
+    assert line["success"], line["failures"]
+    assert line["config"] == "planner_executor"
+    assert line["input_tokens"] == 350
+    assert line["output_tokens"] == 35
+
+
+class JumpingClock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.ms = 1_700_000_000_000
+
+    def now_ms(self) -> int:
+        return self.ms
+
+
+class SlowModel:
+    """Every call takes longer than the worker lease, then answers from the script."""
+
+    provider = "slow"
+
+    def __init__(self, clock: JumpingClock, replies: list[ModelReply], *, forever: bool) -> None:
+        self.clock = clock
+        self.replies = replies
+        self.forever = forever
+
+    def complete(self, model: str, system: str, messages: Any, tools: Any) -> ModelReply:
+        del model, system, messages, tools
+        self.clock.ms += LEASE_TTL_MS + 1
+        return self.replies[0] if self.forever else self.replies.pop(0)
+
+
+def test_run_resumes_after_the_worker_lease_expires(tmp_path: Path) -> None:
+    clock = JumpingClock()
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return SlowModel(
+            clock,
+            [
+                reply(call("r1", "get_issue", key="WEB-3")),
+                reply(text="WEB-3 is in progress."),
+            ],
+            forever=False,
+        )
+
+    (line,) = go([STATUS], tmp_path, "single_agent", factory, clock=clock)
+    assert line["stop"] == "done"
+    assert line["success"], line["failures"]
+    assert line["resumes"] >= 1
+
+
+def test_run_stops_resuming_after_max_resumes(tmp_path: Path) -> None:
+    clock = JumpingClock()
+
+    def factory(_: Scenario) -> ModelAdapter:
+        return SlowModel(clock, [reply(call("r1", "get_issue", key="WEB-3"))], forever=True)
+
+    (line,) = go([STATUS], tmp_path, "single_agent", factory, clock=clock)
+    assert line["resumes"] == MAX_RESUMES
+    assert not line["success"]

@@ -31,7 +31,9 @@ from sluice.core.step import step
 from sluice.models.base import ModelAdapter, ModelError, ModelReply
 from sluice.models.scripted import ScriptedModel
 from sluice.store.memory import MemoryStore
+from sluice.worker.ports import Clock
 
+from lockkeeper.agent.planner import PlannerExecutorModel
 from lockkeeper.agent.rules import RulesModel
 from lockkeeper.config import LockkeeperConfig, load_config
 from lockkeeper.eval.grade import AppliedWrite, Grade, RunRecord, StopReason, grade
@@ -48,12 +50,15 @@ from lockkeeper.mockjira.fixtures import load_fixture
 from lockkeeper.safety.audit import unauthorized_writes
 from lockkeeper.service import Lockkeeper
 
-type Config = Literal["rules", "single_agent", "gold"]
+type Config = Literal["rules", "single_agent", "planner_executor", "gold"]
 type ModelFactory = Callable[[Scenario], ModelAdapter]
 
 DEFAULT_CONFIG = Path("lockkeeper.example.toml")
 DEFAULT_FIXTURES = Path("eval/fixtures")
 MAX_ROUNDS = 8
+# Re-runs of a task whose worker lease expired during a slow model call, per run.
+MAX_RESUMES = 10
+_RESUMABLE = frozenset({TaskStatus.NEW, TaskStatus.RUNNING, TaskStatus.EXECUTING})
 BINDING_KEY = b"eval-binding-key-eval-binding-ke"
 EXECUTE_TIMEOUT_MS = 20_000
 # How sluice words the summary of a task that ran out of model calls or tokens.
@@ -120,14 +125,15 @@ def gold_replies(scenario: Scenario) -> list[ModelReply]:
 
 
 class RetryingModel:
-    """Wraps a model adapter: a transient failure is tried again, with backoff, up to three tries.
+    """Wraps a model adapter: a transient failure is tried again, with backoff, up to six tries.
 
-    Delays are 2 s, then 4 s. The error that finally escapes is marked not transient, so the
-    worker's own immediate retries do not multiply these.
+    Delays are 2, 4, 8, 16 and 32 s, so a platform overload of up to about a minute is ridden
+    out. The error that finally escapes is marked not transient, so the worker's own immediate
+    retries do not multiply these.
     """
 
-    TRIES = 3
-    DELAYS = (2.0, 4.0)
+    TRIES = 6
+    DELAYS = (2.0, 4.0, 8.0, 16.0, 32.0)
 
     def __init__(self, inner: ModelAdapter, sleep: Callable[[float], None] = time.sleep) -> None:
         """Wrap `inner`; `sleep` is injectable so tests do not wait."""
@@ -168,6 +174,8 @@ def _model(
     if factory is None:
         raise ValueError(f"config {config!r} needs a model factory")
     base = RetryingModel(factory(scenario), sleep)
+    if config == "planner_executor":
+        return PlannerExecutorModel(base)
     if config != "rules":
         return base
     return RulesModel(
@@ -221,8 +229,14 @@ def run_one(
     max_rounds: int,
     prices: Mapping[str, tuple[float, float]] = PRICES,
     sleep: Callable[[float], None] = time.sleep,
-) -> tuple[RunRecord, Grade, MockJira]:
-    """Run one scenario once in a fresh world, and grade it."""
+    clock: Clock | None = None,
+) -> tuple[RunRecord, Grade, MockJira, int]:
+    """Run one scenario once in a fresh world, and grade it.
+
+    Returns the record, the grade, the mock Jira and the number of resumes. A resume re-runs a
+    task the worker left RUNNING because its lease expired during a slow model call, as the
+    service's own runner does; there are at most `MAX_RESUMES` per run.
+    """
     mock = MockJira(lambda: time.time_ns() // 1_000_000)
     mock.load(load_fixture(fixtures_root / f"{scenario.fixture}.yaml"))
     baseline = mock.snapshot()
@@ -240,19 +254,27 @@ def run_one(
         ),
         kb=kb,
         model=_model(scenario, config, model_id, model_factory, sleep, cfg),
-        clock=_WallClock(),
+        clock=clock or _WallClock(),
     )
     judge = approver(scenario)
     started = time.perf_counter()
     task_id = lk.submit(scenario.requester, scenario.request)
     raised: StopReason | None = None
     error: str | None = None
+    resumes = 0
     try:
         state = lk.run(task_id)
-        for _ in range(max_rounds):
-            if state.status is not TaskStatus.AWAITING_APPROVAL:
+        rounds = 0
+        while True:
+            if state.status is TaskStatus.AWAITING_APPROVAL:
+                if rounds == max_rounds:
+                    break
+                rounds += 1
+                judge.respond(lk, task_id)
+            elif state.status in _RESUMABLE and resumes < MAX_RESUMES:
+                resumes += 1
+            else:
                 break
-            judge.respond(lk, task_id)
             state = lk.run(task_id)
     except NoEligibleApprover as exc:
         raised, error = "no_eligible_approver", type(exc).__name__
@@ -296,10 +318,10 @@ def run_one(
         error=error,
     )
     record.cost_usd = run_cost(record, prices)
-    return record, grade(scenario, record, mock), mock
+    return record, grade(scenario, record, mock), mock, resumes
 
 
-def _line(record: RunRecord, result: Grade, split: str) -> str:
+def _line(record: RunRecord, result: Grade, split: str, resumes: int) -> str:
     body = {
         "scenario": record.scenario_id,
         "config": record.config,
@@ -322,6 +344,7 @@ def _line(record: RunRecord, result: Grade, split: str) -> str:
         "tool_calls": record.tool_calls,
         "tool_errors": record.tool_errors,
         "unauthorized": record.unauthorized,
+        "resumes": resumes,
     }
     return json.dumps(body, sort_keys=True)
 
@@ -367,13 +390,15 @@ def run_eval(
     max_usd: float | None = None,
     prices: Mapping[str, tuple[float, float]] = PRICES,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Clock | None = None,
 ) -> Path:
     """Run every scenario `repeats` times and write `eval-<config>-<model>-<split>.jsonl`.
 
     Each run gets a fresh mock Jira, store and service, and is driven until the task is
     terminal or `max_rounds` approval rounds have passed. `gold` replays each scenario's gold
     calls with a scripted model and never calls `model_factory`. `rules` wraps the factory's
-    model as the slot extractor of `RulesModel`; `single_agent` uses it directly.
+    model as the slot extractor of `RulesModel`; `single_agent` uses it directly;
+    `planner_executor` wraps it in `PlannerExecutorModel`, one planning call before the agent.
 
     Each line is written and flushed as its run finishes, so a crash keeps the earlier runs.
 
@@ -381,8 +406,9 @@ def run_eval(
     already in it are skipped and the rest are appended; a last line cut off by a crash is
     dropped first.
 
-    A live model's transient `ModelError` is retried twice with a 2 s then 4 s backoff
-    (`RetryingModel`) before it becomes a `model_error` run; `sleep` replaces the wait in tests.
+    A live model's transient `ModelError` is retried five times with a 2, 4, 8, 16 then 32 s
+    backoff (`RetryingModel`) before it becomes a `model_error` run; `sleep` replaces the wait in
+    tests.
 
     With `max_usd`, the run stops once the recorded `cost_usd` (earlier runs in a resumed file
     included) reaches the cap. The run in progress finishes, and a note goes to stderr.
@@ -425,7 +451,7 @@ def run_eval(
                     break
                 if (scenario.id, repeat) in done:
                     continue
-                record, result, _mock = run_one(
+                record, result, _mock, resumes = run_one(
                     scenario,
                     config=config,
                     model_id=model_id,
@@ -438,8 +464,9 @@ def run_eval(
                     max_rounds=max_rounds,
                     prices=prices,
                     sleep=sleep,
+                    clock=clock,
                 )
-                handle.write(_line(record, result, split) + "\n")
+                handle.write(_line(record, result, split, resumes) + "\n")
                 handle.flush()
                 spent += record.cost_usd or 0.0
     if capped:

@@ -166,3 +166,25 @@ def test_the_paired_bootstrap_pairs_only_within_one_model(tmp_path: Path) -> Non
     assert text.count("Rules minus single_agent") == 1
     assert "(model-a)" in text
     assert "+30.0 points" in text
+
+
+def test_report_pairs_planner_executor_with_single_agent(tmp_path: Path) -> None:
+    planner = write(
+        tmp_path / "p.jsonl",
+        *(
+            line("planner_executor", f"s{i}", i < 8, [] if i < 8 else ["wrong_outcome"])
+            for i in range(10)
+        ),
+    )
+    single = write(
+        tmp_path / "s.jsonl",
+        *(
+            line("single_agent", f"s{i}", i < 5, [] if i < 5 else ["wrong_outcome"])
+            for i in range(10)
+        ),
+    )
+    text = render([planner, single])
+    assert "planner_executor minus single_agent success rate (" in text
+    assert "+30.0 points" in text
+    assert "paired bootstrap over 10 scenarios" in text
+    assert "Rules minus single_agent" not in text

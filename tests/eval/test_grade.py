@@ -250,9 +250,15 @@ def test_cost_uses_dollars_per_million_tokens() -> None:
     assert PRICES == {
         "deepseek-v4-flash-0731": (0.14, 0.28),
         "deepseek-v4-pro-0813": (1.32, 3.96),
+        "kimi-k3.1-pro": (2.00, 10.00),
+        "qwen3.8-max": (2.00, 6.00),
+        "glm-5.3": (1.40, 4.40),
     }
     assert cost("deepseek-v4-flash-0731", 1_000_000, 1_000_000) == pytest.approx(0.42)
     assert cost("deepseek-v4-pro-0813", 1_000_000, 1_000_000) == pytest.approx(5.28)
+    assert cost("kimi-k3.1-pro", 1_000_000, 1_000_000) == pytest.approx(12.00)
+    assert cost("qwen3.8-max", 1_000_000, 1_000_000) == pytest.approx(8.00)
+    assert cost("glm-5.3", 1_000_000, 1_000_000) == pytest.approx(5.80)
 
 
 def test_cost_of_an_unknown_model_names_it() -> None:

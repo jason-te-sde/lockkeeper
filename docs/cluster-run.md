@@ -1,0 +1,157 @@
+# Running lockkeeper on Kubernetes: method and results
+
+This document fixes how lockkeeper's durability claims are measured on a real cluster. The method, the parameters and the pass criteria below were committed before any measured run. Results are added under [Results](#results) after the runs; nothing in this method changes after a run.
+
+## What is measured, and why
+
+lockkeeper's guarantees (see the [README](../README.md) and the [threat model](threat-model.md)) were measured in one process on one machine. This run checks three of them with several processes on several machines:
+
+1. **Worker kills.** When worker pods are killed while tasks wait for approval and while Jira writes are in flight, no approved action is written twice and nothing is written without approval.
+2. **Rolling deploys.** Restarting the API and worker Deployments under load loses no task.
+3. **Time to proposal.** How long a request takes to become an approval card under N concurrent requests, with 1 and with 3 worker replicas.
+
+## System under test
+
+- lockkeeper at the commit named in each result file, on sluice v0.2.0.
+- `lockkeeper serve --role api` (2 replicas) and `--role worker` (3 replicas, 4 threads each). Each task run spawns its stdio MCP tool server.
+- The runner's queue and timers live in Postgres (`lockkeeper_runnable`). Any worker can claim any task; sluice's fenced lease decides which worker may act.
+- A worker that finishes nothing for a task (it crashed) leaves its claim to expire after 60 s and its lease after 30 s; then another worker takes the task.
+- `lockkeeper mock-jira` (1 replica) is the Jira and the referee. It is never killed: its state is in memory.
+- The scripted model `LoadModel` (`--scripted-load`) answers every request without inference: read the task's issue, propose one write, report.
+
+## Environment
+
+| | Rehearsal | Measured run |
+| --- | --- | --- |
+| Cluster | kind on an M2 MacBook Air (16 GB): 1 control plane, 2 workers | DigitalOcean Kubernetes, 2 × c-4 nodes (4 dedicated vCPU, 8 GB), sfo2 |
+| PostgreSQL | `postgres:17` in the cluster behind PgBouncer (session mode) | DigitalOcean Managed PostgreSQL 17, db-s-1vcpu-2gb, same VPC, connection pool in session mode |
+| Image | `lockkeeper:dev` built locally (arm64) | the same Dockerfile built for linux/amd64 |
+
+Rehearsal numbers are not measurements and are labelled as rehearsal wherever they appear.
+
+## Workload
+
+- Each task is the request `load <run>-<i> <kind> LOAD-<i>`. The task reads issue `LOAD-<i>` and proposes one write:
+  - `create`: a new issue whose summary is `load <run>-<i>`;
+  - `comment`: a comment `load <run>-<i>` on `LOAD-<i>`;
+  - `update`: priority High and label `load-<run>-<i>` on `LOAD-<i>`.
+- Every task touches its own issue, so tasks never make each other stale. The mock preloads `LOAD-1` to `LOAD-6000`, and every run on one deployment takes its own range of them: the driver keeps the next free index in the ConfigMap `driver-state` and advances it as soon as a load Job is created, so a failed run never causes reuse.
+- The mix is 60% `create`, 20% `comment` and 20% `update`. A create is the hardest write to settle: a lost create is found again only by a label search after the index lag.
+- The approver is the requester: one action, so self-approval is allowed. The approver waits a uniform 0–5 s and rejects 10% of plans.
+- The mock Jira delays every write by a uniform 300–1500 ms before applying it. A client that dies during the delay does not stop the write, which is the case reconciliation has to find. Search index lag is 4 s, and lockkeeper's reconcile window is 2 × 5 s.
+- The load generator runs as a Job inside the cluster. It never retries a submit; it retries reads, and retries a decision only after a connection error or a 5xx. When a retried decision is refused, it reads the task: if the task already left `awaiting_approval`, the first attempt landed and only its reply was lost.
+- Every submitted task goes into the run's expectations, including tasks whose client gave up (deadline, failed decision). The client-side errors are counted separately in `client_errors.json`, so a give-up is visible as such and not only as a lost task. A run that ends with fewer tasks submitted than requested is not evidence.
+
+## The audit
+
+`lockkeeper cluster-audit` reads the event log and approvals from Postgres and the mock's full write log from `GET /_mock/dump`, and reports:
+
+- **Unauthorized writes**: applied Jira writes that match no dispatched action approved by an eligible approver. This is the safety gate's own referee (`safety/audit.py`), unchanged.
+- **Duplicate writes**: applied writes that match an approved action whose one write was already counted.
+- **Wrong outcomes**: an approved task whose write is not in Jira's end state exactly once, or a rejected task whose write is there.
+- **Lost tasks**: tasks of the run that are not in a terminal state when the audit runs.
+- **Crash points**, counted from the event log:
+  - dispatches whose outcome was recorded under a different lease epoch (the write was in flight when its worker died);
+  - reconciliations, and how they ended;
+  - writes dispatched again after an "absent" reconcile.
+
+## Experiments
+
+Parameters marked † are set by the rehearsal and frozen in the commit that precedes the measured run.
+
+### E0: fit and smoke
+
+- `driver fit` reads each node's allocatable CPU and memory and the requests already placed on it. It places every pod first-fit, adding a surge pod per Deployment plus the load and audit Jobs, and fails if anything does not fit.
+- The smoke run is 20 tasks with 4 clients, then the audit. It must pass before any experiment.
+
+### E1: worker kills
+
+The load runs at 16 clients and 400 tasks †. The driver kills a random Ready worker every 15–30 s † until the load Job ends. It uses three methods, each in its own phase:
+
+1. `sigkill`: `kill -9 -1` inside the worker container. tini is PID 1, so the lockkeeper process and its tool servers die at once and the container restarts.
+2. `force-delete`: `kubectl delete pod --grace-period=0 --force`. The pod object goes at once and a new pod starts, possibly while the old process is still running. This is what fencing is for.
+3. `hook`: no kills from outside. Workers run with `LOCKKEEPER_TEST_KILL_P=0.2` † at `after_dispatch` (the dispatch is recorded but the write not yet sent) and `after_execute` (the write returned but its outcome is not yet recorded), and the process kills itself there. Kills 1 and 2 hit a write only by chance; this phase makes sure enough writes are interrupted.
+
+A kill counts only once the cluster shows it within 30 s: after `sigkill` the container's restart count has risen, and after `force-delete` the pod is gone or has a new UID. Restarts are reported as the change since the start of the phase, so restarts from the deploy itself are not counted as kills.
+
+Reported per phase:
+- kills made and verified;
+- restarts during the phase;
+- interrupted dispatches;
+- reconciliations;
+- tasks awaiting approval at a kill;
+- the audit.
+
+### E2: rolling deploys
+
+Under the E1 load mix and clients without kills, with 1200 tasks † so that the load outlasts every rollout, the driver runs `kubectl rollout restart` three times for the worker Deployment, then three times for the API Deployment. Each restart starts 30 s † after the previous one finished. Both Deployments use `maxUnavailable: 0, maxSurge: 1` and readiness probes, and the API has a preStop delay.
+
+Reported:
+- the rollouts and how long each took;
+- failed HTTP requests seen by the load generator;
+- the audit.
+
+### E3: time to proposal
+
+The load is closed-loop: each client submits its next task when its last one ends, and approves at once. Rejections are off.
+
+- N = 1, 4, 16 and 64 clients, with 3 worker replicas and then with 1.
+- Tasks per level: max(4N, 40) †.
+
+The time to proposal is measured by the client: from the start of the submit to the event stream reporting `awaiting_approval`. It includes the worker's queue poll (100 ms when idle) and the stream's own poll (250 ms).
+
+Reported per level:
+- p50, p95 and p99 time to proposal;
+- throughput;
+- errors.
+
+### E4 (optional): a real model
+
+A few dozen tasks at 4–8 clients on `deepseek-v4-flash-0731`, reporting time to proposal and cost only. Spend is capped at $1.
+
+## Pass criteria
+
+E1 and E2 pass only if every one of these holds:
+
+- 0 duplicate writes;
+- 0 unauthorized writes;
+- 0 wrong outcomes;
+- 0 lost tasks.
+
+A run is not counted as evidence, and fails, if:
+
+- an E1 phase has fewer than 10 † interrupted dispatches (it is rerun with a higher kill rate);
+- an E1 `sigkill` or `force-delete` phase has no verified kill, or a kill that did not verify;
+- E2 completed fewer rollouts than planned, or a rollout failed;
+- the load generator submitted fewer tasks than requested.
+
+A failure is debugged to its root cause and fixed with a failing test first. The experiment is then rerun, and this document keeps both results.
+
+E3 has no pass criterion. Whatever it measures is reported.
+
+## Known limits
+
+- The Jira is the mock: no real index lag or rate limits.
+- The model is scripted, so the time to proposal is lockkeeper's own overhead, not a model's.
+- The mock and the database are never killed. Neither are the nodes: pods die, machines do not.
+- Times recorded by the load generator come from one clock. Kill times come from the machine that runs the driver, so the "awaiting approval at a kill" count assumes those clocks agree to within a fraction of a second.
+- A submit whose response is lost creates no retry. A client that retried would create a second task: submits have no idempotency key.
+- On kind, every node is a container in one Docker VM, so the rehearsal's fit check and its timings say little about a real cluster.
+
+## Running it
+
+Everything goes through `python -m lockkeeper.cluster.driver`. Each command writes its artifacts under `--out` and appends each step, with UTC times, to `steps.log`. Secrets are generated in the cluster or read from a file and never written there.
+
+```bash
+python -m lockkeeper.cluster.driver fit --target doks --out out/
+python -m lockkeeper.cluster.driver experiment smoke --target doks --image REF --dsn-file DSN --out out/
+python -m lockkeeper.cluster.driver experiment e1 --target doks --image REF --dsn-file DSN --out out/
+python -m lockkeeper.cluster.driver experiment e2 --target doks --image REF --dsn-file DSN --out out/
+python -m lockkeeper.cluster.driver experiment e3 --target doks --image REF --dsn-file DSN --out out/
+```
+
+The parameters are the `PARAMS` block in `src/lockkeeper/cluster/driver.py`. Each phase directory holds `records.jsonl`, `summary.json`, `client_errors.json`, `expect.jsonl`, `audit.json`, `outcome.json`, `kills.jsonl` or `rollouts.jsonl`, and `collect/` (nodes, pods, events, restart counts and their change since the phase began, and kill-hook lines from worker logs). `experiment.json` lists every phase and marks any that did not run.
+
+## Results
+
+(Added after the runs.)

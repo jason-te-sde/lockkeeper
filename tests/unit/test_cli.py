@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import EXAMPLE_CONFIG
+from conftest import BASE_FIXTURE, EXAMPLE_CONFIG
 from lockkeeper import cli, mcp_server, wiring
 from lockkeeper.config import ConfigError
 
@@ -92,6 +92,37 @@ def test_mcp_server_is_delegated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mcp_server, "main", fake)
     assert cli.main(["mcp-server", "--allow-writes"]) == 7
     assert seen == [["--allow-writes"]]
+
+
+def test_role_api_without_a_dsn_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("LOCKKEEPER_DSN", raising=False)
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", KEY)
+    assert cli.main(["serve", "--role", "api", "--config", str(EXAMPLE_CONFIG)]) == 2
+    assert "lockkeeper: --role api needs LOCKKEEPER_DSN" in capsys.readouterr().err
+
+
+def test_role_worker_refuses_a_mock_fixture(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LOCKKEEPER_DSN", "postgresql://nobody@127.0.0.1:1/none")
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", KEY)
+    argv = ["serve", "--role", "worker", "--config", str(EXAMPLE_CONFIG)]
+    assert cli.main([*argv, "--mock-fixture", str(BASE_FIXTURE)]) == 2
+    assert "--mock-fixture" in capsys.readouterr().err
+
+
+def test_scripted_load_and_demo_are_exclusive(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", KEY)
+    monkeypatch.setenv("LOCKKEEPER_SESSION_SECRET", KEY)
+    argv = ["serve", "--config", str(EXAMPLE_CONFIG), "--scripted-load", "--scripted-demo"]
+    assert cli.main(argv) == 2
+    assert "--scripted-load and --scripted-demo" in capsys.readouterr().err
 
 
 def test_the_placeholder_app_answers_404() -> None:

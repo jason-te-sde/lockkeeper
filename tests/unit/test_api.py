@@ -629,3 +629,10 @@ def test_a_poisoned_task_does_not_break_me_or_the_lists(make_env: Callable[..., 
     assert me.json()["inbox_count"] == 1
     assert [t["task_id"] for t in client.get("/api/inbox").json()] == [good]
     assert [t["task_id"] for t in client.get("/api/tasks").json()] == [good]
+
+
+def test_healthz_needs_no_session(make_env: Callable[..., Env]) -> None:
+    client = make_env([]).client()
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}

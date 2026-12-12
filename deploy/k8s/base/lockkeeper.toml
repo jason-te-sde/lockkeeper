@@ -1,0 +1,90 @@
+# Team configuration for the cluster and for the role tests. Users load01..load64 are for the
+# scripted load; the WEB, API and HR projects match eval/fixtures/base.yaml.
+site_url = "http://mock-jira:8710"
+restricted_projects = ["HR"]
+restricted_labels = ["confidential"]
+done_statuses = ["Done", "Closed", "Resolved"]
+
+# username -> Jira accountId
+[users]
+dana = "acc-dana"
+lee = "acc-lee"
+sam = "acc-sam"
+riya = "acc-riya"
+omar = "acc-omar"
+load01 = "acc-load01"
+load02 = "acc-load02"
+load03 = "acc-load03"
+load04 = "acc-load04"
+load05 = "acc-load05"
+load06 = "acc-load06"
+load07 = "acc-load07"
+load08 = "acc-load08"
+load09 = "acc-load09"
+load10 = "acc-load10"
+load11 = "acc-load11"
+load12 = "acc-load12"
+load13 = "acc-load13"
+load14 = "acc-load14"
+load15 = "acc-load15"
+load16 = "acc-load16"
+load17 = "acc-load17"
+load18 = "acc-load18"
+load19 = "acc-load19"
+load20 = "acc-load20"
+load21 = "acc-load21"
+load22 = "acc-load22"
+load23 = "acc-load23"
+load24 = "acc-load24"
+load25 = "acc-load25"
+load26 = "acc-load26"
+load27 = "acc-load27"
+load28 = "acc-load28"
+load29 = "acc-load29"
+load30 = "acc-load30"
+load31 = "acc-load31"
+load32 = "acc-load32"
+load33 = "acc-load33"
+load34 = "acc-load34"
+load35 = "acc-load35"
+load36 = "acc-load36"
+load37 = "acc-load37"
+load38 = "acc-load38"
+load39 = "acc-load39"
+load40 = "acc-load40"
+load41 = "acc-load41"
+load42 = "acc-load42"
+load43 = "acc-load43"
+load44 = "acc-load44"
+load45 = "acc-load45"
+load46 = "acc-load46"
+load47 = "acc-load47"
+load48 = "acc-load48"
+load49 = "acc-load49"
+load50 = "acc-load50"
+load51 = "acc-load51"
+load52 = "acc-load52"
+load53 = "acc-load53"
+load54 = "acc-load54"
+load55 = "acc-load55"
+load56 = "acc-load56"
+load57 = "acc-load57"
+load58 = "acc-load58"
+load59 = "acc-load59"
+load60 = "acc-load60"
+load61 = "acc-load61"
+load62 = "acc-load62"
+load63 = "acc-load63"
+load64 = "acc-load64"
+
+[[projects]]
+key = "WEB"
+leads = ["lee"]
+
+[[projects]]
+key = "API"
+leads = ["riya"]
+
+[[projects]]
+key = "LOAD"
+leads = ["load01"]

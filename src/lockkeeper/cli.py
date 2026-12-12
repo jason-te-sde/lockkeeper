@@ -14,27 +14,33 @@ from collections.abc import Sequence
 from importlib import util
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Any, Literal, cast
 
 import uvicorn
 from sluice.models.base import ModelAdapter
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
 from lockkeeper import mcp_server
+from lockkeeper.agent.load import LoadModel
 from lockkeeper.agent.models import DemoModel, build_model
 from lockkeeper.config import ConfigError
+from lockkeeper.qrunner import QueueRunner
+from lockkeeper.runner import Runner
 from lockkeeper.wiring import (
     MOCK_PORT,
     Built,
     binding_key,
     build_service,
+    default_worker_id,
     hook_from_env,
     session_secret,
 )
 
 DEFAULT_PORT = 8700
+DEFAULT_HEALTH_PORT = 8701
+DEFAULT_DRAIN_S = "25"
 START_TIMEOUT_S = 15.0
 NO_PERSISTENCE = "warning: LOCKKEEPER_DSN is not set; tasks and approvals live in memory only"
 
@@ -55,6 +61,25 @@ def _parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--scripted-demo", action="store_true", help="answer every request with a canned script"
+    )
+    serve.add_argument(
+        "--scripted-load", action="store_true", help="answer load requests with a canned script"
+    )
+    serve.add_argument(
+        "--role",
+        choices=("all", "api", "worker"),
+        default="all",
+        help="all: API and runner in one process; api or worker: split over LOCKKEEPER_DSN",
+    )
+    serve.add_argument("--threads", type=int, default=4, help="worker: tasks run at once")
+    serve.add_argument(
+        "--claim-hold-s",
+        type=float,
+        default=None,
+        help="worker: seconds a claimed task stays hidden from other workers",
+    )
+    serve.add_argument(
+        "--health-port", type=int, default=DEFAULT_HEALTH_PORT, help="worker: /healthz port"
     )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -201,15 +226,46 @@ def create_http_app(built: Built, secret: bytes) -> Any:
     return module.create_app(built.service, built.runner, session_secret=secret, cfg=built.cfg)
 
 
+def _check_serve_args(ns: argparse.Namespace, dsn: str | None) -> str | None:
+    """Return what is wrong with the `serve` arguments, or None."""
+    if ns.scripted_load and ns.scripted_demo:
+        return "--scripted-load and --scripted-demo cannot be used together"
+    if ns.role != "all":
+        if dsn is None:
+            return f"--role {ns.role} needs LOCKKEEPER_DSN"
+        if ns.mock_fixture is not None:
+            return f"--role {ns.role} cannot be combined with --mock-fixture"
+        if ns.threads < 1:
+            return "--threads must be at least 1"
+    return None
+
+
+def _health_app(runner: QueueRunner) -> Starlette:
+    async def healthz(_request: Any) -> JSONResponse:
+        if runner.stopping:
+            return JSONResponse({"ok": False, "running": runner.running}, status_code=503)
+        return JSONResponse({"ok": True, "running": runner.running})
+
+    return Starlette(routes=[Route("/healthz", healthz, methods=["GET"])])
+
+
 def _serve(ns: argparse.Namespace) -> int:
+    dsn = os.environ.get("LOCKKEEPER_DSN") or None
+    problem = _check_serve_args(ns, dsn)
+    if problem is not None:
+        sys.stderr.write(f"lockkeeper: {problem}\n")
+        return 2
     config: Path | None = ns.config
     if config is None and os.environ.get("LOCKKEEPER_CONFIG"):
         config = Path(os.environ["LOCKKEEPER_CONFIG"])
     if config is None:
         sys.stderr.write("lockkeeper: --config or LOCKKEEPER_CONFIG is required\n")
         return 2
-    dsn = os.environ.get("LOCKKEEPER_DSN") or None
-    model: ModelAdapter | None = DemoModel() if ns.scripted_demo else None
+    model: ModelAdapter | None = None
+    if ns.scripted_demo:
+        model = DemoModel()
+    elif ns.scripted_load:
+        model = LoadModel()
     stopping = threading.Event()
     servers: list[uvicorn.Server] = []
 
@@ -233,6 +289,10 @@ def _serve(ns: argparse.Namespace) -> int:
                 mock_port=ns.mock_port,
                 model=model,
                 hook=hook_from_env(),
+                threads=ns.threads if ns.role == "worker" else 2,
+                claim_hold_s=ns.claim_hold_s,
+                role=cast(Literal["all", "api", "worker"], ns.role),
+                worker_id=default_worker_id() if ns.role == "worker" else "lockkeeper",
             )
         except ConfigError as exc:
             sys.stderr.write(f"lockkeeper: {exc}\n")
@@ -241,6 +301,8 @@ def _serve(ns: argparse.Namespace) -> int:
             return 0
         if dsn is None:
             sys.stderr.write(NO_PERSISTENCE + "\n")
+        if ns.role == "worker":
+            return _run_worker(built, ns, stopping)
         return _run_server(built, secret, ns, servers, stopping)
     finally:
         if built is not None:
@@ -271,8 +333,12 @@ def _run_server(
             server.run()
 
     thread = threading.Thread(target=serve_api, name="lockkeeper-api", daemon=True)
-    built.runner.start()
-    built.runner.recover()
+    # The API role only marks work on the queue; its runner is never started, or it would
+    # run tasks itself.
+    if ns.role != "api":
+        built.runner.start()
+    if isinstance(built.runner, Runner):
+        built.runner.recover()
     thread.start()
     deadline = time.monotonic() + START_TIMEOUT_S
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
@@ -286,6 +352,41 @@ def _run_server(
     sys.stdout.flush()
     while thread.is_alive():
         thread.join(0.2)
+    return 0
+
+
+def _run_worker(built: Built, ns: argparse.Namespace, stopping: threading.Event) -> int:
+    """Run queue threads and the health endpoint until a signal, then drain and return 0.
+
+    The health server is not in the signal handler's list: it keeps answering (503 once the
+    runner is stopping) while the running tasks finish, and is stopped here afterwards.
+    """
+    runner = built.runner
+    assert isinstance(runner, QueueRunner)
+    health = uvicorn.Server(
+        uvicorn.Config(_health_app(runner), host=ns.host, port=ns.health_port, log_level="warning")
+    )
+
+    def serve_health() -> None:
+        with contextlib.suppress(SystemExit):
+            health.run()
+
+    thread = threading.Thread(target=serve_health, name="lockkeeper-health", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + START_TIMEOUT_S
+    while not health.started and thread.is_alive() and time.monotonic() < deadline:
+        thread.join(0.05)
+    if not health.started:
+        health.should_exit = True
+        sys.stderr.write(f"lockkeeper: cannot listen on {ns.host}:{ns.health_port}\n")
+        return 1
+    runner.start()
+    sys.stdout.write(f"lockkeeper worker health on http://{ns.host}:{ns.health_port}\n")
+    sys.stdout.flush()
+    stopping.wait()
+    runner.stop(float(os.environ.get("LOCKKEEPER_DRAIN_S", DEFAULT_DRAIN_S)))
+    health.should_exit = True
+    thread.join(5)
     return 0
 
 

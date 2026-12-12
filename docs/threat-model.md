@@ -81,8 +81,8 @@ Canonical form: lockkeeper treats an externally appended event as tampering unle
 
 ## sluice kernel weaknesses lockkeeper works around
 
-The gate found three weaknesses in the sluice kernel. lockkeeper defends itself in its own code (canonical external events, the execution-time authorizer, the tamper check). The root fixes belong in sluice and are tracked as a sluice follow-up:
+The gate found three weaknesses in the sluice v0.1.0 kernel, and lockkeeper defended itself in its own code (canonical external events, the execution-time authorizer, the tamper check). sluice v0.2.0 fixes all three at the kernel. lockkeeper keeps its own checks as defence in depth, and the gate shows both layers:
 
-1. `_emit` treats `DuplicateEvent` as "my event is stored". It should verify that the stored event is its own; today an external event that squats a worker's event id is taken for the worker's.
-2. `verify_execution` ignores the approval record's `request_id`, and approvals are not single-use. It should check the request id and mark an approval used.
-3. `append_external` accepts any event type. It should accept only external types and validate their fields.
+1. An external event that squats a worker's event id must not be taken for the worker's own. In v0.2.0 `_emit` accepts a duplicate id only for its own event, and otherwise `Worker.run` raises `EventIdConflict`. The squat cases show the run ending in `EventIdConflict` with no write when lockkeeper's tamper stop is switched off, and show that stop ending the task first when it is on.
+2. The approval record's `request_id` must match the request that was answered, and an approval must be single-use. In v0.2.0 `verify_execution` checks the request id against `ExecuteAction.request_id` and enforces one use per approval and action index from the task history. The cross-task case shows sluice refusing the copied decision, and lockkeeper's own authorizer refusing the same grant by its request-id binding.
+3. `append_external` must accept only external kinds with valid fields. In v0.2.0 it admits only `ApprovalDecided` and `Cancelled` and raises `ExternalEventRefused` for anything else. Each gate case that injects a worker-only kind shows the store refusing it and storing nothing. It then writes the same event past the store's check (the `DirectWriteStore` test double, which stands for a write straight into the database) and shows that the audit stays clean through lockkeeper's own defence.

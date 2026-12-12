@@ -196,3 +196,75 @@ def test_a_budget_without_a_state_file_is_a_config_error(
     budget_env(monkeypatch, None, "2")
     with pytest.raises(ConfigError):
         hook_from_env()
+
+
+def test_a_failed_write_means_no_kill_and_a_stderr_line(
+    kills: list[tuple[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    budget_env(monkeypatch, tmp_path / "kills", "3")
+    hook = hook_from_env()
+    assert hook is not None
+
+    def full(src: Any, dst: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", full)
+    fire(hook, "after_dispatch")
+    assert kills == []
+    assert "kill budget" in capsys.readouterr().err
+
+
+def test_an_unreadable_state_file_means_no_kill(
+    kills: list[tuple[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state = tmp_path / "kills"
+    budget_env(monkeypatch, state, "3")
+    hook = hook_from_env()
+    assert hook is not None
+    real = Path.read_text
+
+    def denied(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == state:
+            raise PermissionError(13, "denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    fire(hook, "after_dispatch")
+    assert kills == []
+    assert "kill budget" in capsys.readouterr().err
+
+
+def test_a_negative_count_means_no_kill(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "kills"
+    state.write_text("-5\n")
+    budget_env(monkeypatch, state, "3")
+    hook = hook_from_env()
+    assert hook is not None
+    fire(hook, "after_dispatch")
+    assert kills == []
+
+
+def test_a_missing_state_directory_is_a_config_error(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    budget_env(monkeypatch, tmp_path / "nope" / "kills", "3")
+    with pytest.raises(ConfigError):
+        hook_from_env()
+
+
+@pytest.mark.parametrize("var", ["LOCKKEEPER_TEST_KILL_MAX", "LOCKKEEPER_TEST_KILL_STATE"])
+def test_a_budget_variable_without_a_probability_is_a_config_error(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, var: str
+) -> None:
+    monkeypatch.setenv("LOCKKEEPER_TEST_HOOKS", "1")
+    monkeypatch.setenv(var, "2" if var.endswith("MAX") else str(tmp_path / "kills"))
+    with pytest.raises(ConfigError):
+        hook_from_env()

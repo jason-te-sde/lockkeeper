@@ -142,17 +142,29 @@ class _KillBudget:
             count = int(self.path.read_text(encoding="utf-8").strip())
         except FileNotFoundError:
             count = 0
-        except ValueError:
-            return False  # an unreadable count: do not kill rather than risk an unbounded loop
+        except (OSError, ValueError) as exc:
+            return self._refuse(f"cannot read {self.path}: {exc!r}")
+        if count < 0:
+            return self._refuse(f"{self.path} holds a negative count")
         if count >= self.maximum:
             return False
         tmp = self.path.with_name(self.path.name + ".tmp")
-        with tmp.open("w", encoding="utf-8") as handle:
-            handle.write(f"{count + 1}\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, self.path)
+        try:
+            with tmp.open("w", encoding="utf-8") as handle:
+                handle.write(f"{count + 1}\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            return self._refuse(f"cannot write {self.path}: {exc!r}")
         return True
+
+    @staticmethod
+    def _refuse(why: str) -> bool:
+        # No kill without a durable count: an uncounted crash loop has no cap.
+        sys.stderr.write(f"lockkeeper: test kill budget: {why}; not killing\n")
+        sys.stderr.flush()
+        return False
 
 
 def _kill_budget_from_env() -> _KillBudget | None:
@@ -168,12 +180,18 @@ def _kill_budget_from_env() -> _KillBudget | None:
         raise ConfigError("LOCKKEEPER_TEST_KILL_MAX must be at least 1")
     if not state:
         raise ConfigError("LOCKKEEPER_TEST_KILL_MAX needs LOCKKEEPER_TEST_KILL_STATE")
-    return _KillBudget(Path(state), maximum)
+    path = Path(state)
+    if not path.parent.is_dir():
+        raise ConfigError(f"the directory of LOCKKEEPER_TEST_KILL_STATE is missing: {path.parent}")
+    return _KillBudget(path, maximum)
 
 
 def _kill_hook_from_env() -> Hook | None:
     raw_p = os.environ.get("LOCKKEEPER_TEST_KILL_P")
     if raw_p is None:
+        for name in ("LOCKKEEPER_TEST_KILL_MAX", "LOCKKEEPER_TEST_KILL_STATE"):
+            if name in os.environ:
+                raise ConfigError(f"{name} is set but LOCKKEEPER_TEST_KILL_P is not")
         return None
     try:
         p = float(raw_p)

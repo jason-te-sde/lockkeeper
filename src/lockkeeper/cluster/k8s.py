@@ -91,9 +91,11 @@ def node_ready(node: Mapping[str, Any]) -> bool:
 
 
 def exclusion_reason(node: Mapping[str, Any]) -> str | None:
-    """Say why a node takes none of our pods (cordoned, or the taints that block), else None."""
+    """Say why a node takes none of our pods (not Ready, cordoned, tainted), else None."""
     spec = node.get("spec", {})
     reasons = []
+    if not node_ready(node):
+        reasons.append("not Ready")
     if spec.get("unschedulable"):
         reasons.append("cordoned")
     blocking = [

@@ -728,6 +728,11 @@ def _worker_status(pod: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return None
 
 
+def _is_running(pod: Mapping[str, Any]) -> bool:
+    status = _worker_status(pod)
+    return bool(status and status.get("state", {}).get("running") is not None)
+
+
 def running_container_id(pod: Mapping[str, Any]) -> str | None:
     """Return the ID of the worker container that is running now, if one is."""
     status = _worker_status(pod)
@@ -869,12 +874,17 @@ def chaos(
             continue
         # Every in-place kill raises the pod's CrashLoopBackOff step, so a pod is killed at most
         # `e1_kills_per_pod` times in a phase.
-        eligible = [p for p in pods if per_pod[p["metadata"]["name"]] < PARAMS.e1_kills_per_pod]
+        mode = modes[stats.kills % len(modes)]
+        # A container that is waiting out a back-off cannot be SIGKILLed: skip it.
+        live = [p for p in pods if mode != "sigkill" or _is_running(p)]
+        if not live:
+            ctx.log("chaos: no worker has a running container to SIGKILL this round")
+            continue
+        eligible = [p for p in live if per_pod[p["metadata"]["name"]] < PARAMS.e1_kills_per_pod]
         if not eligible:
             ctx.log(f"chaos: every Ready worker is at the kill cap of {PARAMS.e1_kills_per_pod}")
             continue
         pod = rng.choice(eligible)
-        mode = modes[stats.kills % len(modes)]
         name = pod["metadata"]["name"]
         container_id = running_container_id(pod)
         rc = kill(ctx, mode, name)

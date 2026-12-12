@@ -230,6 +230,19 @@ def test_fit_waits_until_every_node_is_ready(
     assert result["excluded"] == {}
 
 
+def test_a_not_ready_node_without_a_taint_is_excluded_as_not_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, nodes_ready_s=0.05))
+    install(monkeypatch, fit_responder([node("w1", "8000m", ready=False), node("w2", "8000m")], []))
+    driver.main(["fit", "--target", "doks", "--out", str(tmp_path)])
+    result = json.loads((tmp_path / "fit.json").read_text())
+    assert sorted(result["nodes"]) == ["w2"]
+    assert result["excluded"] == {"w1": "not Ready"}
+
+
 def test_fit_explains_every_excluded_node_when_nodes_never_become_ready(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -556,10 +569,13 @@ class Cluster:
     def container_status(self, info: dict[str, Any]) -> dict[str, Any]:
         status: dict[str, Any] = {"name": "worker", "restartCount": info["restarts"]}
         if info["waiting"]:
+            # A real kubelet: containerID is still the dead container's, and lastState has it.
             status["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
         else:
             status["state"] = {"running": {"startedAt": "2026-12-12T00:00:00Z"}}
-        if info["cid"] is not None:
+        if info["waiting"] and info["last"] is not None:
+            status["containerID"] = info["last"]
+        elif info["cid"] is not None:
             status["containerID"] = info["cid"]
         if info["last"] is not None:
             status["lastState"] = {
@@ -898,6 +914,27 @@ def test_chaos_marks_a_kill_that_changed_nothing_unverified(
     assert (stats.kills, stats.verified) == (2, 0)
 
 
+def test_the_dead_container_in_a_crash_loop_shape_verifies_through_the_terminated_record() -> None:
+    dead = "containerd://dead"
+    pod = {
+        "status": {
+            "containerStatuses": [
+                {
+                    "name": "worker",
+                    "restartCount": 3,
+                    "containerID": dead,
+                    "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                    "lastState": {"terminated": {"containerID": dead, "exitCode": 137}},
+                }
+            ]
+        }
+    }
+    assert driver.running_container_id(pod) is None
+    record = driver.terminated_record(pod, dead)
+    assert record is not None
+    assert record["exitCode"] == 137
+
+
 def test_a_sigkill_is_verified_by_container_id_while_restart_count_stays_flat(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
 ) -> None:
@@ -920,6 +957,30 @@ def test_a_sigkill_is_verified_by_container_id_while_restart_count_stays_flat(
     assert [x["exit_code"] for x in lines] == [137, 137]
     assert all(info["restarts"] == 0 for info in cluster.pods.values())
     assert (stats.kills, stats.verified) == (2, 2)
+
+
+def test_a_waiting_pod_is_never_chosen_as_a_kill_target(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    for info in cluster.pods.values():
+        info["waiting"] = True  # Ready stays True in this fake: only the state says waiting
+        info["last"] = info["cid"]
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx,
+        modes=["sigkill"],
+        interval=(0.0, 0.01),
+        seed=7,
+        max_s=30.0,
+        job_done=lambda: (
+            (tmp_path / "steps.log").exists()
+            and "no worker has a running container" in (tmp_path / "steps.log").read_text()
+        ),
+    )
+    assert stats.kills == 0
+    assert not any("exec" in c for c in cluster.calls)
 
 
 def test_a_sigkill_of_a_pod_with_no_running_container_id_is_unverified_and_logged(

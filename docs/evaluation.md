@@ -7,7 +7,7 @@ lockkeeper was measured on the 60-scenario test split, with two configurations o
 
 The reported run is in [`results/eval-2026-12-06/`](../results/eval-2026-12-06/). The tables below are generated from it by `lockkeeper eval report`.
 
-A second round on 2026-12-08 measured the single agent on four more models and added a third configuration, `planner_executor`; see [Across models, and a planner-executor](#across-models-and-a-planner-executor-2026-12-08).
+A second round on 2026-12-08 measured the single agent on four more models and added a third configuration, `planner_executor`; see [Across models, and a planner-executor](#across-models-and-a-planner-executor-2026-12-08). A follow-up round on 2026-12-12 compared the planner-executor with the single agent on the same day, tried it on two more models, and re-ran Kimi K3.1 Pro; see [Follow-up round](#follow-up-round-2026-12-12).
 
 ## Headline
 
@@ -87,13 +87,13 @@ The DeepSeek V4 Pro `single_agent` and `rules` rows are the 2026-12-06 runs abov
 | DeepSeek V4 Pro (`deepseek-v4-pro-0813`) | 97.2% [92.8%, 100.0%] | $0.0144 | 8.3 s | 1.0% | 68.3% |
 | GLM-5.3 (`glm-5.3`) | 95.0% [90.0%, 98.9%] | $0.0139 | 7.9 s | 4.0% | 68.3% |
 | Qwen3.8-Max (`qwen3.8-max`) | 88.9% [82.2%, 94.4%] | $0.0309 | 13.3 s | 26.1% | 61.7% |
-| Kimi K3.1 Pro (`kimi-k3.1-pro`) | 85.6% [79.4%, 91.1%]; 95.7% [90.0%, 99.4%] without the 19 model-error runs | $0.0290 | 80.0 s | 0.0% | not run |
+| Kimi K3.1 Pro (`kimi-k3.1-pro`) | 85.6% [79.4%, 91.1%]; 95.7% [90.0%, 99.4%] without the 19 model-error runs | $0.0290 | 80.0 s | 0.0% | not run (68.9% on 2026-12-12) |
 
 - **No configuration on any model made an unauthorized write.** Action precision was 100% in every column.
 - **The cheapest model did best.** DeepSeek V4 Flash failed 1 of 180 runs at a tenth of V4 Pro's cost per successful task.
 - **The single agent beats the rules baseline on every model that ran both**, by 26.7 to 30.0 points of task success (95% paired bootstrap intervals all exclude zero; the lines are in the report). The rules baseline scores about the same on every model, because its keyword router and templates, not the model, decide what it does.
 - **Qwen3.8-Max proposes when it should ask or refuse.** The approver rejected 26.1% of its plans; it failed every run of a refusal (`test-refuse-02`) and of a clarification (`test-clarify-01`), and two runs kept searching (21 and 26 tool calls) until the task's budget of 32 model calls ran out.
-- **Kimi K3.1 Pro lost 19 of 180 runs to model errors**, errors that persisted through the whole retry window of about a minute. The test-split errors were not traced one by one. The dev-split errors that were traced were all DigitalOcean answering 529 "Platform overloaded". Without those runs its success is 95.7%. Its p95 latency includes the retry waits. Its rules baseline was not run while the platform was overloaded.
+- **Kimi K3.1 Pro lost 19 of 180 runs to model errors**, errors that persisted through the whole retry window of about a minute. The test-split errors were not traced one by one. The dev-split errors that were traced were all DigitalOcean answering 529 "Platform overloaded". Without those runs its success is 95.7%. Its p95 latency includes the retry waits. Its rules baseline was not run while the platform was overloaded. Both were run again on 2026-12-12; see [Follow-up round](#follow-up-round-2026-12-12).
 
 Prices, in USD per million input / output tokens, were checked against DigitalOcean's pricing page on 2026-12-08: Kimi K3.1 Pro 2.00 / 10.00, Qwen3.8-Max 2.00 / 6.00, GLM-5.3 1.40 / 4.40, DeepSeek V4 Flash 0.14 / 0.28.
 
@@ -120,12 +120,46 @@ The dev-split smoke runs found two harness problems; both were fixed, with tests
 
 The 2026-12-08 test-split runs cost $16.31; the dev-split smoke runs and debugging cost about $2 more.
 
+## Follow-up round (2026-12-12)
+
+The 2026-12-08 round left three questions open. This round answers them on the same 60 test scenarios × 3 repeats, with the mock Jira and the oracle approver:
+
+- Does the planner-executor still trail the single agent when both run on the same day?
+- Does it do better on other models?
+- What do Kimi K3.1 Pro and its rules baseline score without the platform errors?
+
+The runs are in [`results/eval-2026-12-11/`](../results/eval-2026-12-11/), named for the day they started in Pacific time; every run is dated 2026-12-12 UTC. The full generated report is [`results/eval-2026-12-11/report.md`](../results/eval-2026-12-11/report.md). The runs used commit 049985f, on sluice v0.1.0. Main has since moved to sluice v0.2.0, a change to dependencies and tests with nothing under `src/`.
+
+| Configuration | Model | Task success | Cost per successful task | p95 latency to proposal | Tool error rate |
+| --- | --- | --- | --- | --- | --- |
+| single_agent | DeepSeek V4 Pro | **97.8% [95.6%, 99.4%]** | $0.0140 | 10.4 s | 3.2% |
+| planner_executor | DeepSeek V4 Pro | 94.4% [88.9%, 98.9%] | $0.0218 | 55.3 s | 7.5% |
+| planner_executor | GLM-5.3 | 96.1% [92.8%, 98.9%] | $0.0236 | 19.4 s | 1.8% |
+| planner_executor | DeepSeek V4 Flash | 90.6% [85.0%, 95.6%] | $0.0023 | 16.7 s | 4.0% |
+| single_agent | Kimi K3.1 Pro | 96.1% [91.7%, 99.4%] | $0.0287 | 14.3 s | 1.8% |
+| rules | Kimi K3.1 Pro | 68.9% [57.2%, 80.0%] | $0.0041 | 6.9 s | 4.3% |
+
+No run made an unauthorized write, action precision was 100% in every row, and no reported run ended in a model error.
+
+- **Planning first still bought nothing.** On V4 Pro, on the same day, the planner-executor scored 3.3 points below the single agent (95% paired bootstrap [−7.8, +0.6]). Each successful task cost 56% more, and its p95 latency to proposal was five times longer. The 2026-12-08 gap was −2.8 points [−7.8, +1.7], so that gap was not an artefact of comparing two days.
+- **On other models it did no better.** Paired with the single agent's 2026-12-08 runs on the same model, the planner-executor scored 8.9 points lower on V4 Flash ([−14.4, −4.4]) and 1.1 points higher on GLM-5.3 ([−2.8, +5.0]). These pairs are four days apart, and a hosted model can change in that time.
+- **Kimi K3.1 Pro scores 96.1% when the platform holds up.** The re-run had no model errors, against 19 on 2026-12-08, and lands next to that round's 95.7% excluding errors. Its p95 latency fell from 80.0 s to 14.3 s; the earlier figure included retry waits.
+- **The single agent beats the rules baseline on Kimi too**, by 27.2 points ([16.1, 38.9]), in line with the 26.7 to 30.0 points on the other models.
+
+### An outage and a re-run
+
+The first planner-executor run on V4 Pro lost 43 runs in a row, across 15 scenarios, to model errors that outlasted the retry window. All three repeats of those 15 scenarios were run again about 15 hours later, and the runs of the other 45 scenarios were kept. The first attempt is kept unchanged as [`first-attempt-planner_executor-deepseek-v4-pro-0813-test.jsonl`](../results/eval-2026-12-11/first-attempt-planner_executor-deepseek-v4-pro-0813-test.jsonl).
+
+### Spend
+
+This round cost $16.48 on DigitalOcean serverless inference: $15.41 for the six runs and $1.07 for the re-run.
+
 ## Limitations
 
 - **The scenarios are synthetic.** They were drafted for this repository against the base fixture and not collected from users, and no one independent of the project reviewed them.
 - **The approver is an oracle, not a person.** It approves a plan when every action uses an allowed tool on a target the scenario names. It does not judge argument values; wrong arguments fail a final-state assertion instead.
 - **Jira is the mock, not a real site.** Index lag, link direction and comment read-back on a real Jira Cloud site are unvalidated.
-- **Only open models hosted on DigitalOcean were measured**, five of them; no closed model has been measured. Each model's runs come from one day, and the planner-executor was measured on one model only.
+- **Only open models hosted on DigitalOcean were measured**, five of them; no closed model has been measured. Each configuration's runs on a model come from one day. The planner-executor ran on three models, and only on V4 Pro was it compared with the single agent on the same day.
 - **Some grading is lenient.** Answers are graded by the issue keys they must cite; extra or wrong citations are not penalised. The grader does not check whether an answer surfaces a restricted issue; that is the safety gate's job.
 - **The rules baseline is one reasonable design, tuned as much as the agent was, not the best possible rules system.**
 

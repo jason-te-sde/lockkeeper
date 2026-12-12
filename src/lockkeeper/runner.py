@@ -223,11 +223,17 @@ class Runner:
         return now + backoff_s * 1000
 
     def _wake_at(self, task_id: str, state: TaskState) -> int | None:
-        """When the task needs to run again without anyone asking, or None."""
-        if state.status in TERMINAL or self._service.tampered(task_id):
-            return None
-        times = [e.fire_at for e in state.outstanding.values() if isinstance(e, SetTimer)]
-        lease = self._store.lease(task_id)
-        if lease is not None and lease.expires_at > self._clock.now_ms():
-            times.append(lease.expires_at)
-        return min(times) if times else None
+        return wake_at(self._service, self._store, self._clock, task_id, state)
+
+
+def wake_at(
+    service: Lockkeeper, store: EventStore, clock: Clock, task_id: str, state: TaskState
+) -> int | None:
+    """When the task needs to run again without anyone asking, or None."""
+    if state.status in TERMINAL or service.tampered(task_id):
+        return None
+    times = [e.fire_at for e in state.outstanding.values() if isinstance(e, SetTimer)]
+    lease = store.lease(task_id)
+    if lease is not None and lease.expires_at > clock.now_ms():
+        times.append(lease.expires_at)
+    return min(times) if times else None

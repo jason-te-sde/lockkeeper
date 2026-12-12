@@ -70,6 +70,30 @@ jobs:
         env:
           LOCKKEEPER_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:5432/lockkeeper
 
+  kind-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - name: Install kind
+        run: |
+          curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+          chmod +x kind
+          sudo mv kind /usr/local/bin/kind
+          kind version
+      - run: docker build -t lockkeeper:dev .
+      - run: kind create cluster --name lockkeeper --config deploy/kind/cluster.yaml --wait 120s
+      - run: kind load docker-image lockkeeper:dev --name lockkeeper
+      - run: uv run python -m lockkeeper.cluster.driver experiment smoke --target kind --image lockkeeper:dev --out out/
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kind-smoke
+          path: out/
+          if-no-files-found: warn
+
   web:
     runs-on: ubuntu-latest
     defaults:

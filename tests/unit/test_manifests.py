@@ -10,12 +10,13 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-KUBECTL = shutil.which("kubectl") or ("/opt/homebrew/bin/kubectl")
+KUBECTL = shutil.which("kubectl")
 
-pytestmark = pytest.mark.skipif(not Path(KUBECTL).exists(), reason="kubectl is not installed")
+pytestmark = pytest.mark.skipif(KUBECTL is None, reason="kubectl is not installed")
 
 
 def render(overlay: str) -> list[dict[str, Any]]:
+    assert KUBECTL is not None
     out = subprocess.run(
         [KUBECTL, "kustomize", str(ROOT / "deploy" / "k8s" / "overlays" / overlay)],
         capture_output=True,
@@ -123,3 +124,50 @@ def test_no_secret_value_is_in_the_doks_overlay() -> None:
         for secret_env in ("LOCKKEEPER_DSN", "LOCKKEEPER_BINDING_KEY", "LOCKKEEPER_SESSION_SECRET"):
             assert "value" not in env[secret_env]
             assert "secretKeyRef" in env[secret_env]["valueFrom"]
+
+
+EXPECTED_ARGS = {
+    "mock-jira": (
+        "mock-jira --fixture /app/fixtures/base.yaml --load-issues 6000 --host 0.0.0.0 "
+        "--site-url http://mock-jira:8710 --write-delay-ms 300:1500 --seed 1"
+    ),
+    "lockkeeper-api": "serve --role api --host 0.0.0.0 --port 8700 --scripted-load",
+    "lockkeeper-worker": (
+        "serve --role worker --threads 4 --host 0.0.0.0 --health-port 8701 --scripted-load"
+    ),
+}
+EXPECTED_REPLICAS = {"mock-jira": 1, "lockkeeper-api": 2, "lockkeeper-worker": 3}
+
+
+def test_replicas_and_args_match_the_experiment_design(docs: list[dict[str, Any]]) -> None:
+    for name, args in EXPECTED_ARGS.items():
+        dep = deployment(docs, name)
+        assert dep["spec"]["replicas"] == EXPECTED_REPLICAS[name], name
+        assert " ".join(containers(dep)[0]["args"]) == args, name
+
+
+def test_grace_periods_and_probes_allow_a_clean_drain(docs: list[dict[str, Any]]) -> None:
+    api = deployment(docs, "lockkeeper-api")["spec"]["template"]["spec"]
+    assert api["terminationGracePeriodSeconds"] == 30
+    assert containers(deployment(docs, "lockkeeper-api"))[0]["lifecycle"]["preStop"]["exec"][
+        "command"
+    ] == ["sleep", "5"]
+
+    worker = deployment(docs, "lockkeeper-worker")["spec"]["template"]["spec"]
+    grace = worker["terminationGracePeriodSeconds"]
+    assert grace == 40
+    c = worker["containers"][0]
+    env = {e["name"]: e.get("value") for e in c["env"]}
+    assert int(env["LOCKKEEPER_DRAIN_S"] or 0) < grace
+    live = c["livenessProbe"]
+    assert live["failureThreshold"] * live["periodSeconds"] > grace
+    assert c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+    assert live["httpGet"]["path"] == "/healthz"
+
+
+def test_workers_spread_across_nodes(docs: list[dict[str, Any]]) -> None:
+    spec = deployment(docs, "lockkeeper-worker")["spec"]["template"]["spec"]
+    (spread,) = spec["topologySpreadConstraints"]
+    assert spread["maxSkew"] == 1
+    assert spread["topologyKey"] == "kubernetes.io/hostname"
+    assert spread["whenUnsatisfiable"] == "ScheduleAnyway"

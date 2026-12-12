@@ -45,6 +45,7 @@ HOOK_VARS = (
     "LOCKKEEPER_TEST_KILL_SEED",
 )
 INFRA = ("postgres", "pgbouncer", "mock-jira")
+MAX_ROUNDS = 100_000  # a hard cap on chaos rounds; the clock ends a run long before it
 
 
 _MI256_250M = Resources(250, 256 * 1024**2)
@@ -80,6 +81,9 @@ class Params:
     e1_min_interrupted: int = 10
     # E2: rolling deploys (†)
     e2_times: int = 3
+    e2_tasks: int = 1200  # long enough for six rollouts; the rehearsal tunes it
+    # The gap is measured from the END of the previous rollout (restart plus status), not from
+    # its start, so a slow rollout never shortens the pause before the next one.
     e2_gap_s: float = 30.0
     # E3: time to proposal (†)
     e3_levels: tuple[int, ...] = (1, 4, 16, 64)
@@ -91,6 +95,8 @@ class Params:
     kubectl_s: float = 60.0
     rollout_s: float = 300.0
     poll_s: float = 2.0
+    verify_s: float = 30.0  # how long a kill has to show in cluster state
+    verify_every_s: float = 1.0
     job_grace_s: float = 120.0  # wait this long past a Job's own deadline before giving up
     audit_deadline_s: float = 240.0
     load_requests: Resources = _MI256_250M
@@ -390,11 +396,25 @@ def start_job(ctx: Ctx, job: Mapping[str, Any]) -> None:
     apply(ctx, job)
 
 
-def wait_for_job(ctx: Ctx, name: str, deadline_s: float) -> str:
-    """Wait for a Job to end; returns its state, or `timeout`."""
+def job_finished(ctx: Ctx, name: str) -> bool:
+    """Say whether a Job has completed or failed."""
+    return job_state(ctx, name) in ("complete", "failed")
+
+
+def wait_for_job(
+    ctx: Ctx, name: str, deadline_s: float, on_poll: Callable[[], None] | None = None
+) -> str:
+    """Wait for a Job to end; returns its state, or `timeout`. `on_poll` runs on every poll."""
+
+    def ended() -> bool:
+        done = job_finished(ctx, name)
+        if on_poll is not None:
+            on_poll()
+        return done
+
     try:
         wait_until(
-            lambda: job_state(ctx, name) in ("complete", "failed"),
+            ended,
             deadline_s=deadline_s,
             what=f"job {name} did not end",
             every_s=PARAMS.poll_s,
@@ -440,6 +460,7 @@ def load(
     mix: str = PARAMS.mix,
     deadline_s: float = PARAMS.deadline_s,
     after_create: Callable[[], None] | None = None,
+    on_poll: Callable[[], None] | None = None,
 ) -> int:
     """Run the loadgen Job and save its records, summary and the audit's expectations."""
     check_run_name(run_name)
@@ -488,7 +509,7 @@ def load(
     ctx.log(f"load {run_name}: job created (first index {first_index}, {tasks} tasks)")
     if after_create is not None:
         after_create()
-    state = wait_for_job(ctx, name, deadline_s + PARAMS.job_grace_s)
+    state = wait_for_job(ctx, name, deadline_s + PARAMS.job_grace_s, on_poll)
     return save_load(ctx, name, run_name, tasks, state)
 
 
@@ -497,11 +518,19 @@ def save_load(ctx: Ctx, job: str, run_name: str, requested: int, state: str) -> 
     text = job_logs(ctx, job)
     records: list[dict[str, Any]] = []
     summary: dict[str, Any] | None = None
+    bad = 0
     for line in text.splitlines():
-        if line.startswith("RECORD "):
-            records.append(json.loads(line[len("RECORD ") :]))
-        elif line.startswith("SUMMARY "):
-            summary = json.loads(line[len("SUMMARY ") :])
+        try:
+            if line.startswith("RECORD "):
+                record = json.loads(line[len("RECORD ") :])
+                for key in ("task_id", "tag", "kind", "key", "decision", "error"):
+                    record[key]
+                records.append(record)
+            elif line.startswith("SUMMARY "):
+                summary = json.loads(line[len("SUMMARY ") :])
+        except (ValueError, KeyError, TypeError):
+            bad += 1
+            ctx.log(f"load {run_name}: skipped a malformed log line")
     ctx.save("records.jsonl", "".join(json.dumps(r, sort_keys=True) + "\n" for r in records))
     # Errored records stay: they are exactly the tasks a kill or a rollout may have lost.
     expect = [
@@ -510,7 +539,10 @@ def save_load(ctx: Ctx, job: str, run_name: str, requested: int, state: str) -> 
         if r.get("task_id")
     ]
     ctx.save("expect.jsonl", "".join(json.dumps(e, sort_keys=True) + "\n" for e in expect))
-    ctx.save_json("client_errors.json", dict(Counter(r["error"] for r in records if r["error"])))
+    errors: dict[str, int] = dict(Counter(r["error"] for r in records if r["error"]))
+    if bad:
+        errors["bad_records"] = bad
+    ctx.save_json("client_errors.json", errors)
     if summary is None:
         ctx.log(f"load {run_name}: no SUMMARY line (job {state})")
         return 1
@@ -519,6 +551,8 @@ def save_load(ctx: Ctx, job: str, run_name: str, requested: int, state: str) -> 
         f"load {run_name}: job {state}, requested={summary.get('requested')} "
         f"tasks={summary.get('tasks')} errors={summary.get('errors')}"
     )
+    if bad:
+        return 1
     if state != "complete":
         return 1
     if int(summary.get("tasks", 0)) < int(summary.get("requested", requested)):
@@ -602,9 +636,21 @@ def _exit_code(ctx: Ctx, job: str) -> int:
 # chaos and rollouts ------------------------------------------------------------------------
 
 
-def worker_pods(ctx: Ctx) -> list[dict[str, Any]]:
+def observe_pods(ctx: Ctx, tracker: RestartTracker) -> None:
+    """Feed the tracker the current pods; a failed read is logged and skipped."""
+    try:
+        proc = kube(ctx, ["get", "pods", "-o", "json"], check=False)
+        if proc.returncode == 0:
+            tracker.observe(json.loads(proc.stdout).get("items", []))
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
+        ctx.log(f"restart observation skipped: {exc!r}")
+
+
+def worker_pods(ctx: Ctx, tracker: RestartTracker | None = None) -> list[dict[str, Any]]:
     """Return the worker pods that are Ready and not already being deleted."""
     items = kube_json(ctx, ["get", "pods", "-l", WORKER_LABEL])["items"]
+    if tracker is not None:
+        tracker.observe(items)
     ready = []
     for pod in items:
         if pod["metadata"].get("deletionTimestamp"):
@@ -615,8 +661,16 @@ def worker_pods(ctx: Ctx) -> list[dict[str, Any]]:
     return ready
 
 
+def worker_restarts(pod: Mapping[str, Any]) -> int:
+    """Return the restart count of a pod's worker container."""
+    for status in pod.get("status", {}).get("containerStatuses", []):
+        if status.get("name") == "worker":
+            return int(status.get("restartCount", 0))
+    return 0
+
+
 def kill(ctx: Ctx, mode: str, pod: str) -> int:
-    """Kill one pod the way `mode` says; returns kubectl's exit code."""
+    """Kill one pod the way `mode` says; returns kubectl's exit code (not trusted as proof)."""
     if mode == "sigkill":
         cmd = ["exec", pod, "-c", "worker", "--", "sh", "-c", "kill -9 -1"]
     elif mode == "force-delete":
@@ -624,6 +678,53 @@ def kill(ctx: Ctx, mode: str, pod: str) -> int:
     else:
         raise DriverError(f"unknown kill mode {mode!r}")
     return kube(ctx, cmd, check=False).returncode
+
+
+def verify_kill(ctx: Ctx, mode: str, name: str, uid: str, restarts_before: int) -> bool:
+    """Say whether cluster state shows the kill: a restart, or the pod gone or replaced."""
+
+    def shown() -> bool:
+        proc = kube(ctx, ["get", "pod", name, "-o", "json"], check=False)
+        if proc.returncode != 0:
+            gone = "NotFound" in proc.stderr or "not found" in proc.stderr
+            return mode == "force-delete" and gone
+        pod = json.loads(proc.stdout)
+        if mode == "force-delete":
+            return str(pod["metadata"]["uid"]) != uid
+        return str(pod["metadata"]["uid"]) == uid and worker_restarts(pod) > restarts_before
+
+    try:
+        wait_until(
+            shown,
+            deadline_s=PARAMS.verify_s,
+            what=f"kill of {name} not visible",
+            every_s=PARAMS.verify_every_s,
+        )
+    except TimeoutError:
+        return False
+    return True
+
+
+@dataclass
+class ChaosStats:
+    """How many kills were made and how many the cluster state confirms."""
+
+    kills: int = 0
+    verified: int = 0
+
+    @property
+    def unverified(self) -> int:
+        """Kills the cluster state does not confirm."""
+        return self.kills - self.verified
+
+    def failures(self) -> list[str]:
+        """Return why this run does not count as evidence, if it does not."""
+        notes = []
+        if self.verified == 0:
+            notes.append(f"chaos: no verified kills (made {self.kills})")
+        if self.unverified:
+            notes.append(f"chaos: {self.unverified} unverified kills of {self.kills}")
+        return notes
 
 
 def _due_or_done(due: float, job_done: Callable[[], bool]) -> Callable[[], bool]:
@@ -638,12 +739,15 @@ def chaos(
     job_done: Callable[[], bool],
     seed: int,
     max_s: float,
-) -> int:
-    """Kill a random Ready worker every `interval` seconds until the Job ends. Returns the count."""
+    tracker: RestartTracker | None = None,
+) -> ChaosStats:
+    """Kill a random Ready worker every `interval` seconds until the Job ends, and verify each."""
     rng = random.Random(seed)
     end = time.monotonic() + max_s
-    count = 0
-    while time.monotonic() < end and not job_done():
+    stats = ChaosStats()
+    for _ in range(MAX_ROUNDS):
+        if time.monotonic() >= end or job_done():
+            break
         due = time.monotonic() + rng.uniform(*interval)
         try:
             wait_until(
@@ -656,14 +760,17 @@ def chaos(
             break
         if job_done():
             break
-        pods = worker_pods(ctx)
+        pods = worker_pods(ctx, tracker)
         if not pods:
             ctx.log("chaos: no Ready worker to kill this round")
             continue
         pod = rng.choice(pods)
-        mode = modes[count % len(modes)]
+        mode = modes[stats.kills % len(modes)]
         name = pod["metadata"]["name"]
         rc = kill(ctx, mode, name)
+        verified = verify_kill(
+            ctx, mode, name, str(pod["metadata"].get("uid")), worker_restarts(pod)
+        )
         ctx.append_json(
             "kills.jsonl",
             {
@@ -672,23 +779,41 @@ def chaos(
                 "pod": name,
                 "node": pod["spec"].get("nodeName"),
                 "rc": rc,
+                "verified": verified,
             },
         )
-        count += 1
-    ctx.log(f"chaos: {count} kills")
-    return count
+        stats.kills += 1
+        stats.verified += verified
+    ctx.log(f"chaos: {stats.kills} kills, {stats.verified} verified")
+    return stats
+
+
+@dataclass
+class RolloutStats:
+    """Rollouts finished, and how many of their kubectl calls returned nonzero."""
+
+    done: int = 0
+    bad: int = 0
+
+
+def _gap(job_done: Callable[[], bool], gap_s: float) -> None:
+    """Wait `gap_s` seconds, or until the Job ends."""
+    try:
+        wait_until(job_done, deadline_s=gap_s, what="rollout gap", every_s=PARAMS.poll_s)
+    except TimeoutError:
+        return
 
 
 def rollouts(
     ctx: Ctx, *, deployment: str, times: int, gap_s: float, job_done: Callable[[], bool]
-) -> int:
-    """Restart a Deployment `times` times, `gap_s` apart, while the Job runs. Returns the count."""
-    done = 0
+) -> RolloutStats:
+    """Restart a Deployment `times` times, `gap_s` after each rollout ends, while the Job runs."""
+    stats = RolloutStats()
     for n in range(times):
         if job_done():
             break
         t_start = time.time()
-        kube(ctx, ["rollout", "restart", f"deploy/{deployment}"], check=False)
+        restart = kube(ctx, ["rollout", "restart", f"deploy/{deployment}"], check=False)
         proc = kube(
             ctx,
             ["rollout", "status", f"deploy/{deployment}", f"--timeout={int(PARAMS.rollout_s)}s"],
@@ -701,22 +826,16 @@ def rollouts(
                 "t_start": t_start,
                 "t_done": time.time(),
                 "deployment": deployment,
+                "restart_rc": restart.returncode,
                 "rc": proc.returncode,
             },
         )
-        done += 1
+        stats.done += 1
+        stats.bad += bool(restart.returncode) + bool(proc.returncode)
         if n + 1 < times:
-            try:
-                wait_until(
-                    lambda: job_done(),
-                    deadline_s=gap_s,
-                    what="rollout gap",
-                    every_s=PARAMS.poll_s,
-                )
-            except TimeoutError:
-                continue
-    ctx.log(f"rollouts: {done} of {deployment}")
-    return done
+            _gap(job_done, gap_s)
+    ctx.log(f"rollouts: {stats.done} of {deployment}, {stats.bad} failed calls")
+    return stats
 
 
 # hooks, scale, collect ---------------------------------------------------------------------
@@ -750,20 +869,55 @@ def scale(ctx: Ctx, workers: int) -> None:
     rollout_status(ctx, "lockkeeper-worker")
 
 
-def collect(ctx: Ctx) -> None:
-    """Save nodes, pods, events and the count of `test kill at` lines in worker logs."""
+class RestartTracker:
+    """Remember each container's restart count: raw at last sight, and relative to a baseline."""
+
+    def __init__(self) -> None:
+        """Start with nothing seen and no baseline."""
+        self._lock = threading.Lock()
+        self._seen: dict[str, dict[str, int]] = {}
+        self._before: dict[str, dict[str, int]] = {}
+
+    def observe(self, items: Sequence[Mapping[str, Any]]) -> None:
+        """Record the counts of these pods; a pod that stops appearing keeps its last values."""
+        with self._lock:
+            for pod in items:
+                statuses = pod.get("status", {}).get("containerStatuses", [])
+                self._seen[pod["metadata"]["name"]] = {
+                    s["name"]: int(s.get("restartCount", 0)) for s in statuses
+                }
+
+    def start(self) -> None:
+        """Freeze what has been seen so far as the baseline."""
+        with self._lock:
+            self._before = {pod: dict(counts) for pod, counts in self._seen.items()}
+
+    def report(self) -> dict[str, Any]:
+        """Return raw counts, the delta per container and the total delta."""
+        with self._lock:
+            raw = {pod: dict(counts) for pod, counts in self._seen.items()}
+            delta = {
+                pod: {c: n - self._before.get(pod, {}).get(c, 0) for c, n in counts.items()}
+                for pod, counts in raw.items()
+            }
+        total = sum(n for counts in delta.values() for n in counts.values())
+        return {"raw": raw, "delta": delta, "total_delta": total}
+
+
+def collect(ctx: Ctx, tracker: RestartTracker | None = None) -> None:
+    """Save nodes, pods, events, restart deltas and `test kill at` counts from worker logs."""
     sub = ctx.child("collect")
+    tracker = tracker or RestartTracker()
     sub.save("nodes.json", kube(ctx, ["get", "nodes", "-o", "json"], namespaced=False).stdout)
     sub.save("pods.txt", kube(ctx, ["get", "pods", "-o", "wide"]).stdout)
     pods_json = kube(ctx, ["get", "pods", "-o", "json"]).stdout
     sub.save("pods.json", pods_json)
     sub.save("events.txt", kube(ctx, ["get", "events", "--sort-by=.lastTimestamp"]).stdout)
-    restarts: dict[str, dict[str, int]] = {}
+    items = json.loads(pods_json).get("items", [])
+    tracker.observe(items)
     kill_lines: dict[str, dict[str, int | None]] = {}
-    for pod in json.loads(pods_json).get("items", []):
+    for pod in items:
         name = pod["metadata"]["name"]
-        statuses = pod.get("status", {}).get("containerStatuses", [])
-        restarts[name] = {s["name"]: int(s.get("restartCount", 0)) for s in statuses}
         if pod["metadata"].get("labels", {}).get("app.kubernetes.io/name") != "lockkeeper-worker":
             continue
         counts: dict[str, int | None] = {}
@@ -771,9 +925,10 @@ def collect(ctx: Ctx) -> None:
             proc = kube(ctx, ["logs", name, "-c", "worker", *extra], timeout_s=120, check=False)
             counts[key] = proc.stdout.count("test kill at") if proc.returncode == 0 else None
         kill_lines[name] = counts
-    sub.save_json("restarts.json", restarts)
+    report = tracker.report()
+    sub.save_json("restarts.json", report)
     sub.save_json("kill_lines.json", kill_lines)
-    ctx.log(f"collect: {len(restarts)} pods")
+    ctx.log(f"collect: {len(report['raw'])} pods, restart delta {report['total_delta']}")
 
 
 # task indices ------------------------------------------------------------------------------
@@ -799,10 +954,13 @@ def write_counter(ctx: Ctx, value: int) -> None:
 
 @dataclass
 class Outcome:
-    """What one phase did: the worst exit code of its steps."""
+    """What one phase did: the worst exit code of its steps, and the step that raised."""
 
     code: int = 0
     notes: list[str] = field(default_factory=list)
+    failed_step: str | None = None
+    error: str | None = None
+    facts: dict[str, Any] = field(default_factory=dict)
 
     def fold(self, code: int, note: str) -> None:
         """Keep the worst code and say why."""
@@ -810,8 +968,23 @@ class Outcome:
             self.code = max(self.code, code)
             self.notes.append(note)
 
+    def raised(self, step: str, exc: BaseException) -> None:
+        """Record the first step that raised; later ones are only added to the notes."""
+        if self.failed_step is None:
+            self.failed_step = step
+            self.error = repr(exc)
+        self.fold(1, f"step {step} raised {exc!r}")
 
-Side = Callable[[Ctx, Callable[[], bool]], None]
+
+@dataclass
+class SideResult:
+    """What a concurrent task (chaos, rollouts) found: reasons to fail, and facts to keep."""
+
+    failures: list[str] = field(default_factory=list)
+    facts: dict[str, Any] = field(default_factory=dict)
+
+
+Side = Callable[[Ctx, Callable[[], bool], RestartTracker], SideResult]
 
 
 def phase(
@@ -825,33 +998,39 @@ def phase(
     approve_delay: str = PARAMS.approve_delay,
     side: Side | None = None,
 ) -> Outcome:
-    """Load, audit and collect one run; `side` (chaos, rollouts) runs while the Job runs."""
+    """Load, audit and collect one run; `side` (chaos, rollouts) runs while the Job runs.
+
+    A step that raises is recorded and the phase is marked failed, but the audit (when the load
+    Job was created) and the collect always run.
+    """
     check_run_name(run_name)
     pctx = ctx.child(run_name)
     outcome = Outcome()
-    first = read_counter(ctx)
-    if first + tasks - 1 > PARAMS.mock_issues:
-        raise DriverError(
-            f"{run_name}: indices {first}..{first + tasks - 1} would pass the mock's "
-            f"{PARAMS.mock_issues} issues"
-        )
+    tracker = RestartTracker()
     stop = threading.Event()
     job = f"loadgen-{run_name}"
+    results: list[SideResult] = []
     errors: list[BaseException] = []
     threads: list[threading.Thread] = []
+    created = False
+    step = "baseline"
 
     def job_done() -> bool:
-        return stop.is_set() or job_state(pctx, job) in ("complete", "failed")
+        return stop.is_set() or job_finished(pctx, job)
 
     def body() -> None:
         assert side is not None
         try:
-            side(pctx, job_done)
-        except BaseException as exc:
+            results.append(side(pctx, job_done, tracker))
+        except Exception as exc:
             errors.append(exc)
             pctx.log(f"side task failed: {exc!r}")
 
+    first = 0
+
     def after_create() -> None:
+        nonlocal created
+        created = True
         # Advance before waiting: a run that dies half way must not hand its indices out again.
         write_counter(ctx, first + tasks)
         if side is not None:
@@ -860,6 +1039,16 @@ def phase(
             threads.append(thread)
 
     try:
+        observe_pods(pctx, tracker)
+        tracker.start()
+        step = "counter"
+        first = read_counter(ctx)
+        if first + tasks - 1 > PARAMS.mock_issues:
+            raise DriverError(
+                f"{run_name}: indices {first}..{first + tasks - 1} would pass the mock's "
+                f"{PARAMS.mock_issues} issues"
+            )
+        step = "load"
         outcome.fold(
             load(
                 pctx,
@@ -871,52 +1060,90 @@ def phase(
                 approve_delay=approve_delay,
                 deadline_s=deadline_s,
                 after_create=after_create,
+                on_poll=lambda: observe_pods(pctx, tracker),
             ),
             f"{run_name}: load step failed",
         )
+    except Exception as exc:
+        pctx.log(f"phase {run_name}: step {step} failed: {exc!r}")
+        outcome.raised(step, exc)
     finally:
         stop.set()
         for thread in threads:
             thread.join(timeout=PARAMS.rollout_s + 60)
             if thread.is_alive():
                 outcome.fold(1, f"{run_name}: side task did not stop")
-    if errors:
-        outcome.fold(1, f"{run_name}: side task failed")
-    try:
-        outcome.fold(audit(pctx, run_name), f"{run_name}: audit did not pass")
-    finally:
+    for side_error in errors:
+        outcome.raised("side", side_error)
+    for result in results:
+        outcome.facts.update(result.facts)
+        for note in result.failures:
+            outcome.fold(1, f"{run_name}: {note}")
+    if created:
         try:
-            collect(pctx)
-        except (subprocess.SubprocessError, OSError, ValueError, DriverError) as exc:
-            outcome.fold(1, f"{run_name}: collect failed")
-            ctx.log(f"collect failed: {exc!r}")
-    pctx.save_json("phase.json", {"run": run_name, "code": outcome.code, "notes": outcome.notes})
+            outcome.fold(audit(pctx, run_name), f"{run_name}: audit did not pass")
+        except Exception as exc:
+            pctx.log(f"phase {run_name}: step audit failed: {exc!r}")
+            outcome.raised("audit", exc)
+    else:
+        outcome.fold(1, f"{run_name}: no load Job was created, so nothing was audited")
+    try:
+        collect(pctx, tracker)
+    except Exception as exc:
+        pctx.log(f"phase {run_name}: step collect failed: {exc!r}")
+        outcome.raised("collect", exc)
+    pctx.save_json(
+        "outcome.json",
+        {
+            "run": run_name,
+            "code": outcome.code,
+            "notes": outcome.notes,
+            "failed_step": outcome.failed_step,
+            "error": outcome.error,
+            "facts": outcome.facts,
+        },
+    )
     return outcome
 
 
 def _chaos_side(modes: Sequence[str]) -> Side:
-    def side(ctx: Ctx, job_done: Callable[[], bool]) -> None:
-        chaos(
+    def side(ctx: Ctx, job_done: Callable[[], bool], tracker: RestartTracker) -> SideResult:
+        stats = chaos(
             ctx,
             modes=modes,
             interval=PARAMS.e1_interval,
             job_done=job_done,
             seed=PARAMS.seed,
             max_s=PARAMS.deadline_s + PARAMS.job_grace_s,
+            tracker=tracker,
         )
+        facts = {"kills": stats.kills, "verified_kills": stats.verified}
+        return SideResult(stats.failures(), facts)
 
     return side
 
 
-def _rollout_side(ctx: Ctx, job_done: Callable[[], bool]) -> None:
-    for deployment in ("lockkeeper-worker", "lockkeeper-api"):
-        rollouts(
+def _rollout_side(ctx: Ctx, job_done: Callable[[], bool], tracker: RestartTracker) -> SideResult:
+    del tracker
+    result = SideResult()
+    for number, deployment in enumerate(("lockkeeper-worker", "lockkeeper-api")):
+        stats = rollouts(
             ctx,
             deployment=deployment,
             times=PARAMS.e2_times,
             gap_s=PARAMS.e2_gap_s,
             job_done=job_done,
         )
+        result.facts[f"{deployment}_rollouts"] = stats.done
+        if stats.done < PARAMS.e2_times:
+            result.failures.append(
+                f"rollouts: {stats.done} of {PARAMS.e2_times} {deployment} rollouts completed"
+            )
+        if stats.bad:
+            result.failures.append(f"rollouts: {stats.bad} failed kubectl calls on {deployment}")
+        if number == 0:
+            _gap(job_done, PARAMS.e2_gap_s)
+    return result
 
 
 def _interrupted(ctx: Ctx, run_name: str) -> int | None:
@@ -927,88 +1154,141 @@ def _interrupted(ctx: Ctx, run_name: str) -> int | None:
         return None
 
 
-def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path | None) -> int:
-    """Deploy, run the named experiment with the frozen parameters and audit it."""
-    p = PARAMS
-    deploy(ctx, target, image, dsn_file)
-    outcomes: list[Outcome] = []
-    if name == "smoke":
-        outcomes.append(
-            phase(
-                ctx,
-                "smoke",
-                clients=p.smoke_clients,
-                tasks=p.smoke_tasks,
-                deadline_s=p.smoke_deadline_s,
-            )
-        )
-    elif name == "e1":
-        for mode in ("sigkill", "force-delete"):
-            run_name = f"e1{mode.replace('-', '')}"
-            outcomes.append(
-                phase(
-                    ctx,
-                    run_name,
-                    clients=p.e1_clients,
-                    tasks=p.e1_tasks,
-                    deadline_s=p.deadline_s,
-                    side=_chaos_side([mode]),
-                )
-            )
-            _need_evidence(ctx, run_name, outcomes[-1])
-        set_hooks(ctx, p.e1_hook_p, p.e1_hook_points)
-        try:
-            outcomes.append(
-                phase(
-                    ctx,
-                    "e1hook",
-                    clients=p.e1_clients,
-                    tasks=p.e1_tasks,
-                    deadline_s=p.deadline_s,
-                )
-            )
-            _need_evidence(ctx, "e1hook", outcomes[-1])
-        finally:
-            clear_hooks(ctx)
-    elif name == "e2":
-        outcomes.append(
-            phase(
-                ctx,
-                "e2",
-                clients=p.e1_clients,
-                tasks=p.e1_tasks,
-                deadline_s=p.deadline_s,
-                side=_rollout_side,
-            )
-        )
-    elif name == "e3":
-        for workers in p.e3_workers:
-            scale(ctx, workers)
-            for n in p.e3_levels:
-                outcomes.append(
-                    phase(
-                        ctx,
-                        f"e3w{workers}n{n}",
-                        clients=n,
-                        tasks=max(p.e3_tasks_per_client * n, p.e3_min_tasks),
-                        deadline_s=p.e3_deadline_s,
-                        reject=0.0,
-                        approve_delay="0:0",
-                    )
-                )
-    else:
-        raise DriverError(f"unknown experiment {name!r}")
-    code = max(o.code for o in outcomes)
-    ctx.log(f"experiment {name}: exit {code}")
-    return code
-
-
 def _need_evidence(ctx: Ctx, run_name: str, outcome: Outcome) -> None:
     """A kill phase with too few interrupted dispatches proves nothing: fail it."""
     seen = _interrupted(ctx, run_name)
     if seen is not None and seen < PARAMS.e1_min_interrupted:
         outcome.fold(1, f"{run_name}: {seen} interrupted dispatches is not evidence")
         ctx.log(f"{run_name}: only {seen} interrupted dispatches; rerun with a higher kill rate")
+
+
+def worker_replicas(ctx: Ctx) -> int:
+    """Return the worker Deployment's current replica count."""
+    return int(kube_json(ctx, ["get", "deploy", "lockkeeper-worker"])["spec"]["replicas"])
+
+
+@dataclass
+class Plan:
+    """The phases an experiment intends to run, and how each ended."""
+
+    ctx: Ctx
+    name: str
+    order: list[str]
+    status: dict[str, str] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+    code: int = 0
+
+    def record(self, run_name: str, outcome: Outcome) -> None:
+        """Note a finished phase."""
+        self.status[run_name] = "ok" if outcome.code == 0 else "failed"
+        self.code = max(self.code, outcome.code)
+
+    def broke(self, what: str, exc: BaseException) -> None:
+        """Note a failed cleanup or setup step; the experiment exits nonzero."""
+        self.ctx.log(f"experiment {self.name}: {what} failed: {exc!r}")
+        self.errors.append(f"{what}: {exc!r}")
+        self.code = max(self.code, 1)
+
+    def finish(self) -> None:
+        """Mark every phase that never ran and write experiment.json."""
+        for run_name in self.order:
+            self.status.setdefault(run_name, "not_run")
+        self.ctx.save_json(
+            "experiment.json",
+            {
+                "experiment": self.name,
+                "phases": {n: self.status[n] for n in self.order},
+                "errors": self.errors,
+                "exit": self.code,
+            },
+        )
+
+
+def _phase_names(name: str) -> list[str]:
+    p = PARAMS
+    if name == "smoke":
+        return ["smoke"]
+    if name == "e1":
+        return ["e1sigkill", "e1forcedelete", "e1hook"]
+    if name == "e2":
+        return ["e2"]
+    if name == "e3":
+        return [f"e3w{w}n{n}" for w in p.e3_workers for n in p.e3_levels]
+    raise DriverError(f"unknown experiment {name!r}")
+
+
+def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path | None) -> int:
+    """Deploy, run the named experiment with the frozen parameters and audit it.
+
+    A phase that fails does not stop the next one. A failed setup or cleanup step does: the
+    phases behind it are marked `not_run` in experiment.json and the exit code is nonzero.
+    """
+    p = PARAMS
+    plan = Plan(ctx, name, _phase_names(name))
+
+    def go(run_name: str, evidence: bool = False, **kwargs: Any) -> None:
+        outcome = phase(ctx, run_name, deadline_s=kwargs.pop("deadline_s", p.deadline_s), **kwargs)
+        if evidence:
+            _need_evidence(ctx, run_name, outcome)
+        plan.record(run_name, outcome)
+
+    try:
+        deploy(ctx, target, image, dsn_file)
+        if name == "smoke":
+            go(
+                "smoke",
+                clients=p.smoke_clients,
+                tasks=p.smoke_tasks,
+                deadline_s=p.smoke_deadline_s,
+            )
+        elif name == "e1":
+            for mode in ("sigkill", "force-delete"):
+                go(
+                    f"e1{mode.replace('-', '')}",
+                    evidence=True,
+                    clients=p.e1_clients,
+                    tasks=p.e1_tasks,
+                    side=_chaos_side([mode]),
+                )
+            try:
+                set_hooks(ctx, p.e1_hook_p, p.e1_hook_points)
+                go("e1hook", evidence=True, clients=p.e1_clients, tasks=p.e1_tasks)
+            except Exception as exc:
+                plan.broke("set-hooks or e1hook", exc)
+            finally:
+                try:
+                    clear_hooks(ctx)
+                except Exception as exc:
+                    plan.broke("clear-hooks", exc)
+        elif name == "e2":
+            go("e2", clients=p.e1_clients, tasks=p.e2_tasks, side=_rollout_side)
+        elif name == "e3":
+            original = worker_replicas(ctx)
+            try:
+                for workers in p.e3_workers:
+                    try:
+                        scale(ctx, workers)
+                    except Exception as exc:
+                        plan.broke(f"scale to {workers}", exc)
+                        break
+                    for n in p.e3_levels:
+                        go(
+                            f"e3w{workers}n{n}",
+                            clients=n,
+                            tasks=max(p.e3_tasks_per_client * n, p.e3_min_tasks),
+                            deadline_s=p.e3_deadline_s,
+                            reject=0.0,
+                            approve_delay="0:0",
+                        )
+            finally:
+                try:
+                    scale(ctx, original)
+                except Exception as exc:
+                    plan.broke(f"scale back to {original}", exc)
+    finally:
+        plan.finish()
+    ctx.log(f"experiment {name}: exit {plan.code}")
+    return plan.code
 
 
 # command line ------------------------------------------------------------------------------
@@ -1089,24 +1369,24 @@ def _dispatch(ctx: Ctx, ns: argparse.Namespace) -> int:
         return audit(ctx, ns.run)
     if command == "chaos":
         modes = [m for m in ns.modes.split(",") if m]
-        count = chaos(
+        stats = chaos(
             ctx,
             modes=modes,
             interval=parse_pair(ns.interval),
-            job_done=lambda: job_state(ctx, ns.until_job) in ("complete", "failed"),
+            job_done=lambda: job_finished(ctx, ns.until_job),
             seed=ns.seed,
             max_s=ns.max_s,
         )
-        return 0 if count else 1
+        return 1 if stats.failures() else 0
     if command == "rollout":
-        done = rollouts(
+        rolled = rollouts(
             ctx,
             deployment=ns.deployment,
             times=ns.times,
             gap_s=ns.gap,
-            job_done=lambda: job_state(ctx, ns.until_job) in ("complete", "failed"),
+            job_done=lambda: job_finished(ctx, ns.until_job),
         )
-        return 0 if done else 1
+        return 0 if rolled.done == ns.times and not rolled.bad else 1
     if command == "set-hooks":
         set_hooks(ctx, ns.p, ns.points)
     elif command == "clear-hooks":

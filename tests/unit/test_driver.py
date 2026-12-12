@@ -227,49 +227,6 @@ def test_deploy_keeps_existing_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert fake.calls[0][0][:3] == ["kubectl", "--context", "kind-lockkeeper"]
 
 
-def pods_json(names: list[str]) -> str:
-    items = [
-        {
-            "metadata": {"name": n, "labels": {"app.kubernetes.io/name": "lockkeeper-worker"}},
-            "spec": {"nodeName": f"node-{i % 2}"},
-            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-        }
-        for i, n in enumerate(names)
-    ]
-    return json.dumps({"items": items})
-
-
-def test_chaos_rotates_modes_and_records_each_kill(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    kills: list[list[str]] = []
-
-    def respond(cmd: list[str], _: str | None) -> tuple[int, str, str]:
-        if has(cmd, "get", "pods"):
-            return 0, pods_json(["w-0", "w-1", "w-2"]), ""
-        if has(cmd, "get", "job"):
-            state = {"conditions": [{"type": "Complete", "status": "True"}]}
-            return 0, json.dumps({"status": state if len(kills) >= 3 else {}}), ""
-        if has(cmd, "exec") or has(cmd, "delete", "pod"):
-            kills.append(cmd)
-            return (137 if has(cmd, "exec") else 0), "", ""
-        raise AssertionError(cmd)
-
-    install(monkeypatch, respond)
-    args = ["chaos", "--modes", "sigkill,force-delete", "--interval", "0:0.01"]
-    args += ["--until-job", "loadgen-x", "--seed", "7", "--out", str(tmp_path)]
-    assert driver.main(args) == 0
-
-    lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
-    assert [x["mode"] for x in lines] == ["sigkill", "force-delete", "sigkill"]
-    assert [x["rc"] for x in lines] == [137, 0, 137]
-    assert all(x["pod"] in {"w-0", "w-1", "w-2"} and x["node"].startswith("node-") for x in lines)
-    assert all(isinstance(x["t"], float) for x in lines)
-    assert "kill -9 -1" in kills[0][-1]
-    assert kills[0][kills[0].index("exec") + 1] in {"w-0", "w-1", "w-2"}
-    assert has(kills[1], "--grace-period=0", "--force")
-
-
 def record(i: int, error: str | None = None, task: bool = True) -> dict[str, Any]:
     return {
         "tag": f"r-{i}",
@@ -395,9 +352,11 @@ def test_index_counter_advances_before_the_wait_and_refuses_to_pass_the_mock(
     # 5990 + 20 tasks would reach LOAD-6009: refuse before any Job is created.
     order.clear()
     install(monkeypatch, counter_responder("5990", order))
-    with pytest.raises(driver.DriverError, match="6000"):
-        driver.phase(driver.Ctx(tmp_path / "late"), "r", clients=4, tasks=20, deadline_s=60)
-    assert order == []
+    refused = driver.phase(driver.Ctx(tmp_path / "late"), "r", clients=4, tasks=20, deadline_s=60)
+    assert refused.code != 0
+    assert "6000" in str(refused.error)
+    assert "job-created" not in order
+    assert not any(x.startswith("counter") for x in order)
     # The last permitted run ends exactly at LOAD-6000.
     install(monkeypatch, counter_responder("5981", order))
     driver.phase(driver.Ctx(tmp_path / "edge"), "r", clients=4, tasks=20, deadline_s=60)
@@ -430,8 +389,464 @@ def test_resource_arithmetic() -> None:
     assert k8s.parse_memory("1G") == 10**9
 
 
-def _calls(tree: ast.AST) -> list[ast.Call]:
-    return [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+class Cluster:
+    """A fake cluster: answers kubectl from small mutable state, for whole-phase tests."""
+
+    def __init__(self) -> None:
+        self.pods: dict[str, dict[str, Any]] = {
+            f"lockkeeper-worker-{n}": {"uid": f"uid-{n}", "restarts": 0, "ready": True}
+            for n in range(3)
+        }
+        self.replicas = 3
+        self.restarts = 0
+        self.restart_rc = 0
+        self.kills = 0
+        self.polls = 0
+        self.complete_after_restarts: int | None = None
+        self.complete_after_kills: int | None = None
+        self.complete_after_polls: int | None = None
+        self.fail_job_apply_for: str | None = None
+        self.fail_scale_to: int | None = None
+        self.exec_effective = True
+        self.delete_effective = True
+        self.records_text: str | None = None
+        self.tasks = 1
+        self.calls: list[list[str]] = []
+        self.counter = "1"
+
+    def pod_json(self, name: str) -> dict[str, Any]:
+        info = self.pods[name]
+        return {
+            "metadata": {
+                "name": name,
+                "uid": info["uid"],
+                "labels": {"app.kubernetes.io/name": "lockkeeper-worker"},
+            },
+            "spec": {"nodeName": "node-0"},
+            "status": {
+                "conditions": [{"type": "Ready", "status": "True" if info["ready"] else "False"}],
+                "containerStatuses": [{"name": "worker", "restartCount": info["restarts"]}],
+            },
+        }
+
+    def job_state(self) -> dict[str, Any]:
+        self.polls += 1
+        done = (
+            (
+                self.complete_after_restarts is not None
+                and self.restarts >= self.complete_after_restarts
+            )
+            or (self.complete_after_kills is not None and self.kills >= self.complete_after_kills)
+            or (self.complete_after_polls is not None and self.polls >= self.complete_after_polls)
+        )
+        if self.complete_after_restarts is None and self.complete_after_kills is None:
+            done = done or self.complete_after_polls is None
+        cond = [{"type": "Complete", "status": "True"}] if done else []
+        return {"status": {"conditions": cond}}
+
+    def __call__(self, cmd: list[str], inp: str | None) -> tuple[int, str, str]:
+        self.calls.append(cmd)
+        rest = [c for c in cmd[1:] if c not in ("--context", "--namespace", "lockkeeper")]
+        if has(cmd, "get", "deploy", "lockkeeper-worker"):
+            deploy = json.loads(json.dumps(WORKER_DEPLOY))
+            deploy["spec"]["replicas"] = self.replicas
+            return 0, json.dumps(deploy), ""
+        if has(cmd, "get", "deployments"):
+            return 0, json.dumps({"items": []}), ""
+        if has(cmd, "get", "configmap", "driver-state"):
+            return 0, json.dumps({"data": {"next-index": self.counter}}), ""
+        if (
+            has(cmd, "get", "pods", "-l")
+            and "-o" in cmd
+            and any("lockkeeper-worker" in c for c in cmd)
+        ):
+            items = [self.pod_json(n) for n in self.pods]
+            return 0, json.dumps({"items": items}), ""
+        if has(cmd, "get", "pods"):
+            items = [self.pod_json(n) for n in self.pods]
+            return 0, json.dumps({"items": items}), ""
+        if rest[:2] == ["get", "pod"] and len(rest) > 2 and rest[2] in self.pods:
+            return 0, json.dumps(self.pod_json(rest[2])), ""
+        if rest[:2] == ["get", "pod"]:
+            return 1, "", 'pods "x" NotFound'
+        if rest[:2] == ["get", "job"]:
+            if rest[2].startswith("audit-"):
+                return (
+                    0,
+                    json.dumps(
+                        {"status": {"conditions": [{"type": "Complete", "status": "True"}]}}
+                    ),
+                    "",
+                )
+            return 0, json.dumps(self.job_state()), ""
+        if has(cmd, "apply") and inp and '"Job"' in inp:
+            job = json.loads(inp)
+            args = job["spec"]["template"]["spec"]["containers"][0]["args"]
+            if "--tasks" in args:
+                self.tasks = int(args[args.index("--tasks") + 1])
+            name = job["metadata"]["name"]
+            if self.fail_job_apply_for and name == f"loadgen-{self.fail_job_apply_for}":
+                return 1, "", "boom"
+            return 0, "", ""
+        if rest[:1] == ["logs"] and rest[1].startswith("job/loadgen-"):
+            if self.records_text is not None:
+                return 0, self.records_text, ""
+            recs = "".join(f"RECORD {json.dumps(record(i))}\n" for i in range(1, self.tasks + 1))
+            summary = {"requested": self.tasks, "tasks": self.tasks, "errors": 0}
+            return 0, recs + f"SUMMARY {json.dumps(summary)}\n", ""
+        if rest[:1] == ["logs"] and rest[1].startswith("job/audit-"):
+            return 0, json.dumps({"pass": True, "crash": {"interrupted_dispatches": 99}}), ""
+        if rest[:1] == ["logs"]:
+            return 0, "", ""
+        if rest[:2] == ["rollout", "restart"]:
+            self.restarts += 1
+            return self.restart_rc, "", ""
+        if rest[:1] == ["scale"]:
+            n = int(rest[-1].split("=")[1])
+            self.calls[-1] = ["scale", str(n)]
+            if n == self.fail_scale_to:
+                return 1, "", "scale refused"
+            self.replicas = n
+            return 0, "", ""
+        if "exec" in cmd:
+            self.kills += 1
+            name = cmd[cmd.index("exec") + 1]
+            if self.exec_effective and name in self.pods:
+                self.pods[name]["restarts"] += 1
+            return 137, "", ""
+        if rest[:2] == ["delete", "pod"]:
+            self.kills += 1
+            if self.delete_effective:
+                self.pods.pop(rest[2], None)
+            return 0, "", ""
+        return 0, "", ""
+
+    def scales(self) -> list[int]:
+        return [int(c[1]) for c in self.calls if c[0] == "scale"]
+
+
+@pytest.fixture
+def fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shrink every time parameter so whole phases run in milliseconds."""
+    import dataclasses
+
+    params = dataclasses.replace(
+        driver.PARAMS,
+        poll_s=0.0,
+        e1_interval=(0.0, 0.01),
+        e2_gap_s=0.01,
+        e2_times=3,
+        verify_s=0.05,
+        e3_levels=(1,),
+        e3_min_tasks=2,
+        e3_tasks_per_client=1,
+        e1_tasks=3,
+        e2_tasks=3,
+        e1_min_interrupted=0,
+    )
+    monkeypatch.setattr(driver, "PARAMS", params)
+
+
+def test_e2_fails_when_the_load_ends_before_every_rollout_ran(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_restarts = 2
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    out = driver.phase(ctx, "e2", clients=2, tasks=2, deadline_s=60, side=driver._rollout_side)
+    assert out.code != 0
+    assert any("rollouts" in n for n in out.notes)
+    assert len((tmp_path / "e2" / "rollouts.jsonl").read_text().splitlines()) == 2
+
+
+def test_e2_fails_on_a_nonzero_restart_rc(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_restarts = 6
+    cluster.restart_rc = 1
+    install(monkeypatch, cluster)
+    out = driver.phase(
+        driver.Ctx(tmp_path), "e2", clients=2, tasks=2, deadline_s=60, side=driver._rollout_side
+    )
+    assert out.code != 0
+    assert any("rollouts" in n for n in out.notes)
+
+
+def test_e2_passes_when_every_rollout_ran(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_restarts = 6
+    install(monkeypatch, cluster)
+    out = driver.phase(
+        driver.Ctx(tmp_path), "e2", clients=2, tasks=2, deadline_s=60, side=driver._rollout_side
+    )
+    assert out.code == 0, out.notes
+    assert len((tmp_path / "e2" / "rollouts.jsonl").read_text().splitlines()) == 6
+
+
+def worker_item(name: str, restarts: int) -> dict[str, Any]:
+    return {
+        "metadata": {"name": name},
+        "status": {"containerStatuses": [{"name": "worker", "restartCount": restarts}]},
+    }
+
+
+def test_restart_tracker_reports_raw_counts_and_the_delta_since_the_baseline() -> None:
+    tracker = driver.RestartTracker()
+    tracker.observe([worker_item("a", 1), worker_item("b", 0)])
+    tracker.start()
+    tracker.observe([worker_item("a", 3), worker_item("b", 1)])
+    tracker.observe([worker_item("a", 3), worker_item("c", 2)])  # b vanished, c is new
+    report = tracker.report()
+    assert report["raw"] == {"a": {"worker": 3}, "b": {"worker": 1}, "c": {"worker": 2}}
+    assert report["delta"] == {"a": {"worker": 2}, "b": {"worker": 1}, "c": {"worker": 2}}
+    assert report["total_delta"] == 5
+
+
+def test_collect_saves_restart_deltas(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    tracker = driver.RestartTracker()
+    tracker.observe([worker_item("lockkeeper-worker-0", 0)])
+    tracker.start()
+    cluster.pods["lockkeeper-worker-0"]["restarts"] = 4
+    driver.collect(ctx, tracker)
+    saved = json.loads((tmp_path / "collect" / "restarts.json").read_text())
+    assert saved["raw"]["lockkeeper-worker-0"] == {"worker": 4}
+    assert saved["delta"]["lockkeeper-worker-0"] == {"worker": 4}
+    assert saved["delta"]["lockkeeper-worker-1"] == {"worker": 0}
+    assert saved["total_delta"] == 4
+
+
+def test_a_failing_step_still_collects_and_marks_the_phase_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.fail_job_apply_for = "r"
+    install(monkeypatch, cluster)
+    out = driver.phase(driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60)
+    assert out.code != 0
+    assert out.failed_step == "load"
+    saved = json.loads((tmp_path / "r" / "outcome.json").read_text())
+    assert saved["failed_step"] == "load"
+    assert "boom" in saved["error"] or "CalledProcessError" in saved["error"]
+    assert (tmp_path / "r" / "collect" / "restarts.json").exists()
+    assert not any("audit-r" in " ".join(c) for c in cluster.calls)
+    assert "failed" in (tmp_path / "steps.log").read_text()
+
+
+def test_e3_scales_back_and_stops_after_a_failed_scale(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    args = ("e3",)
+    code = driver.experiment(
+        driver.Ctx(tmp_path / "ok"), *args, target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    assert code == 0
+    assert cluster.scales() == [3, 1, 3]
+    summary = json.loads((tmp_path / "ok" / "experiment.json").read_text())
+    assert summary["phases"] == {"e3w3n1": "ok", "e3w1n1": "ok"}
+
+    cluster = Cluster()
+    cluster.fail_scale_to = 1
+    install(monkeypatch, cluster)
+    code = driver.experiment(
+        driver.Ctx(tmp_path / "bad"), *args, target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    assert code != 0
+    assert cluster.scales() == [3, 1, 3]  # the scale back is attempted anyway
+    summary = json.loads((tmp_path / "bad" / "experiment.json").read_text())
+    assert summary["phases"] == {"e3w3n1": "ok", "e3w1n1": "not_run"}
+
+
+def test_e1_runs_every_phase_and_always_clears_the_hooks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.fail_job_apply_for = "e1hook"
+    cluster.exec_effective = False  # kills do not verify, so the kill phases fail but go on
+    cluster.complete_after_polls = 40
+    install(monkeypatch, cluster)
+    code = driver.experiment(
+        driver.Ctx(tmp_path), "e1", target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    assert code != 0
+    summary = json.loads((tmp_path / "experiment.json").read_text())
+    assert set(summary["phases"]) == {"e1sigkill", "e1forcedelete", "e1hook"}
+    assert "not_run" not in summary["phases"].values()
+    assert summary["phases"]["e1sigkill"] == "failed"
+    assert summary["phases"]["e1hook"] == "failed"
+    cleared = [c for c in cluster.calls if "set" in c and "LOCKKEEPER_TEST_HOOKS-" in c]
+    assert len(cleared) == 1
+
+
+def chaos_args(tmp_path: Path) -> dict[str, Any]:
+    return {
+        "modes": ["sigkill", "force-delete"],
+        "interval": (0.0, 0.01),
+        "seed": 7,
+        "max_s": 30.0,
+    }
+
+
+def test_chaos_verifies_each_kill_by_cluster_state(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_kills = 3
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"), **chaos_args(tmp_path)
+    )
+    lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
+    assert [x["mode"] for x in lines] == ["sigkill", "force-delete", "sigkill"]
+    assert [x["verified"] for x in lines] == [True, True, True]
+    assert all(x["pod"].startswith("lockkeeper-worker-") and x["node"] == "node-0" for x in lines)
+    assert all(isinstance(x["t"], float) and "rc" in x for x in lines)
+    assert (stats.kills, stats.verified) == (3, 3)
+
+
+def test_chaos_marks_a_kill_that_changed_nothing_unverified(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_kills = 2
+    cluster.exec_effective = False
+    cluster.delete_effective = False
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"), **chaos_args(tmp_path)
+    )
+    lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
+    assert [x["verified"] for x in lines] == [False, False]
+    assert (stats.kills, stats.verified) == (2, 0)
+
+
+def test_a_chaos_phase_with_no_verified_kill_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.pods.clear()  # no Ready worker, so nothing is ever killed
+    cluster.complete_after_polls = 15
+    install(monkeypatch, cluster)
+    out = driver.phase(
+        driver.Ctx(tmp_path),
+        "e1sigkill",
+        clients=2,
+        tasks=2,
+        deadline_s=60,
+        side=driver._chaos_side(["sigkill"]),
+    )
+    assert out.code != 0
+    assert any("verified kills" in n for n in out.notes)
+
+
+def test_a_chaos_phase_with_an_unverified_kill_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.exec_effective = False
+    cluster.complete_after_kills = 1
+    install(monkeypatch, cluster)
+    out = driver.phase(
+        driver.Ctx(tmp_path),
+        "e1sigkill",
+        clients=2,
+        tasks=2,
+        deadline_s=60,
+        side=driver._chaos_side(["sigkill"]),
+    )
+    assert out.code != 0
+    assert any("unverified" in n for n in out.notes)
+
+
+def test_a_malformed_record_line_is_counted_and_fails_the_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    good = f"RECORD {json.dumps(record(1))}\n"
+    cluster.records_text = good + "RECORD {not json\n" + 'SUMMARY {"requested": 1, "tasks": 1}\n'
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    code = driver.load(ctx, run_name="r", clients=1, tasks=1, first_index=1, deadline_s=60)
+    assert code == 1
+    assert len((tmp_path / "records.jsonl").read_text().splitlines()) == 1
+    assert json.loads((tmp_path / "client_errors.json").read_text())["bad_records"] == 1
+
+
+# The guard: one scanner, run over the driver's own sources and over deliberate violations.
+SAFE_ATTRS = {"CalledProcessError", "TimeoutExpired", "SubprocessError", "CompletedProcess"}
+WAITERS = {"wait_until", "_pause"}
+
+
+def scan(source: str) -> list[str]:
+    """Return every way this module could run a process or wait without a bound."""
+    tree = ast.parse(source)
+    found: list[str] = []
+    bases = {
+        id(n.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+    }
+
+    def visit(node: ast.AST, func: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            here = child.name if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) else func
+            check(child, here)
+            visit(child, here)
+
+    def check(node: ast.AST, func: str) -> None:
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "subprocess" and alias.asname:
+                    found.append(f"{line}: import subprocess as {alias.asname}")
+        elif isinstance(node, ast.ImportFrom):
+            names = {a.name for a in node.names}
+            if node.module == "subprocess":
+                found.append(f"{line}: from subprocess import")
+            if node.module == "time" and "sleep" in names:
+                found.append(f"{line}: from time import sleep")
+            if node.module == "os" and any(
+                n in ("system", "popen") or n.startswith(("exec", "spawn", "posix_spawn"))
+                for n in names
+            ):
+                found.append(f"{line}: from os import a process launcher")
+        elif isinstance(node, ast.While) and func != "wait_until":
+            found.append(f"{line}: while outside wait_until")
+        elif isinstance(node, ast.Attribute):
+            if (
+                isinstance(node.value, ast.Name)
+                and node.value.id == "subprocess"
+                and node.attr not in SAFE_ATTRS
+                and func != "run"
+            ):
+                found.append(f"{line}: subprocess.{node.attr} outside run")
+        elif isinstance(node, ast.Name):
+            if node.id == "subprocess" and id(node) not in bases and func != "run":
+                found.append(f"{line}: bare subprocess outside run")
+        elif isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            if name in ("os.system", "os.popen") or name.startswith(("os.exec", "os.spawn")):
+                found.append(f"{line}: {name}")
+            if name == "time.sleep" and func not in WAITERS:
+                found.append(f"{line}: time.sleep outside wait_until/_pause")
+            if name == "subprocess.run" and "timeout" not in {k.arg for k in node.keywords}:
+                found.append(f"{line}: subprocess.run with no timeout")
+
+    check(tree, "")
+    visit(tree, "")
+    return found
 
 
 def _dotted(node: ast.expr) -> str:
@@ -442,24 +857,29 @@ def _dotted(node: ast.expr) -> str:
 
 def test_every_subprocess_call_and_wait_is_bounded() -> None:
     for path in (SOURCE, Path(k8s.__file__)):
-        tree = ast.parse(path.read_text())
-        assert not [n for n in ast.walk(tree) if isinstance(n, ast.While) and _always(n.test)]
-        for func in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
-            for call in _calls(func):
-                name = _dotted(call.func)
-                if name.startswith("subprocess.") or name in ("os.system", "os.popen"):
-                    assert func.name == "run", f"{name} called outside run in {func.name}"
-                if name in ("time.sleep", "sleep"):
-                    assert func.name == "_pause", f"{name} called outside _pause in {func.name}"
+        assert scan(path.read_text()) == [], path.name
     tree = ast.parse(SOURCE.read_text())
-    runs = [c for c in _calls(tree) if _dotted(c.func) == "run"]
+    runs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _dotted(n.func) == "run"]
     assert runs
     for call in runs:
         assert "timeout_s" in {k.arg for k in call.keywords}, ast.dump(call)[:80]
-    for call in _calls(tree):
-        if _dotted(call.func).endswith("subprocess.run"):
-            assert "timeout" in {k.arg for k in call.keywords}
 
 
-def _always(test: ast.expr) -> bool:
-    return isinstance(test, ast.Constant) and bool(test.value)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import subprocess as sp\nsp.run(['x'])\n",
+        "from subprocess import run\nrun(['x'])\n",
+        "def f():\n    while not done:\n        pass\n",
+        "async def f():\n    while not done:\n        pass\n",
+        "import subprocess\nsubprocess.Popen(['x'])\n",
+        "import subprocess\nx = subprocess\n",
+        "import os\nos.system('x')\n",
+        "import os\nos.execvp('x', ['x'])\n",
+        "import time\ndef f():\n    time.sleep(1)\n",
+        "from time import sleep\n",
+        "import time\ntime.sleep(1)\n",
+    ],
+)
+def test_the_scanner_catches_unbounded_constructs(source: str) -> None:
+    assert scan(source), source

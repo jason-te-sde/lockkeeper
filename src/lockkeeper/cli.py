@@ -85,8 +85,19 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sub.add_parser("mcp-server", help="run the stdio Jira MCP server (see its own --help)")
     _mock_jira_parser(sub)
+    _cluster_audit_parser(sub)
     _eval_parser(sub)
     return parser
+
+
+def _cluster_audit_parser(sub: Any) -> None:
+    audit = sub.add_parser(
+        "cluster-audit", help="audit a cluster run against Postgres and the mock's end state"
+    )
+    audit.add_argument("--config", type=Path, required=True, help="team config (TOML)")
+    audit.add_argument("--mock-url", required=True, help="base URL of the mock Jira server")
+    audit.add_argument("--expect", type=Path, required=True, help="expectations (JSON lines)")
+    audit.add_argument("--out", type=Path, required=True, help="where to write the JSON result")
 
 
 def _mock_jira_parser(sub: Any) -> None:
@@ -400,6 +411,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _serve(ns)
     if ns.command == "mock-jira":
         return _mock_jira(ns)
+    if ns.command == "cluster-audit":
+        from lockkeeper.cluster.audit import run_command
+
+        return run_command(ns.config, ns.mock_url, ns.expect, ns.out)
     if ns.command == "eval":
         return _eval(ns)
     sys.stderr.write(f"lockkeeper: {ns.command} is not available yet\n")

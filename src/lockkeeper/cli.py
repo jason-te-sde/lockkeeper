@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import os
 import random
+import re
 import signal
 import sys
 import threading
@@ -86,8 +87,53 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp-server", help="run the stdio Jira MCP server (see its own --help)")
     _mock_jira_parser(sub)
     _cluster_audit_parser(sub)
+    _loadgen_parser(sub)
     _eval_parser(sub)
     return parser
+
+
+def _loadgen_parser(sub: Any) -> None:
+    load = sub.add_parser("loadgen", help="drive N concurrent scripted clients against the API")
+    load.add_argument("--api", required=True, help="base URL of the lockkeeper API")
+    load.add_argument("--run", required=True, help="run name (lowercase letters and digits)")
+    load.add_argument("--clients", type=int, required=True)
+    load.add_argument("--tasks", type=int, required=True)
+    load.add_argument("--first-index", type=int, default=1)
+    load.add_argument("--mix", default="create=0.6,comment=0.2,update=0.2")
+    load.add_argument("--reject", type=float, default=0.1, help="share of tasks rejected")
+    load.add_argument("--approve-delay", default="0:5", help="MIN:MAX seconds before deciding")
+    load.add_argument("--seed", type=int, default=1)
+    load.add_argument("--task-deadline", type=float, default=300.0)
+    load.add_argument("--total-deadline", type=float, default=3600.0)
+    load.add_argument("--users-from", type=Path, default=None, help="team config (TOML)")
+
+
+def _loadgen(ns: argparse.Namespace) -> int:
+    from lockkeeper.cluster import loadgen
+
+    try:
+        if not re.fullmatch(r"[a-z0-9]+", ns.run):
+            raise ValueError("--run must be lowercase letters and digits")
+        if not 0.0 <= ns.reject <= 1.0:
+            raise ValueError("--reject must be between 0 and 1")
+        spec = loadgen.LoadSpec(
+            api=ns.api,
+            run=ns.run,
+            users=loadgen.users_from(ns.users_from),
+            clients=ns.clients,
+            tasks=ns.tasks,
+            first_index=ns.first_index,
+            mix=loadgen.parse_mix(ns.mix),
+            reject_ratio=ns.reject,
+            approve_delay_s=loadgen.parse_delay(ns.approve_delay),
+            seed=ns.seed,
+            task_deadline_s=ns.task_deadline,
+            total_deadline_s=ns.total_deadline,
+        )
+        return loadgen.run_command(spec)
+    except (ConfigError, OSError, ValueError) as exc:
+        sys.stderr.write(f"lockkeeper: {exc}\n")
+        return 2
 
 
 def _cluster_audit_parser(sub: Any) -> None:
@@ -415,6 +461,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         from lockkeeper.cluster.audit import run_command
 
         return run_command(ns.config, ns.mock_url, ns.expect, ns.out)
+    if ns.command == "loadgen":
+        return _loadgen(ns)
     if ns.command == "eval":
         return _eval(ns)
     sys.stderr.write(f"lockkeeper: {ns.command} is not available yet\n")

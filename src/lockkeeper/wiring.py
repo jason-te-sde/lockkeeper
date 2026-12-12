@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import random
 import re
 import signal
 import sys
@@ -44,6 +45,7 @@ EXECUTE_TIMEOUT_MS = 20_000
 DEFAULT_ENV_FILE = "~/.config/lockkeeper-jira.env"
 PLACEHOLDER = {"JIRA_EMAIL": "mock@example.com", "JIRA_API_TOKEN": "mock-token"}
 TEST_KILL_POINT = "after_dispatch"
+KILL_POINTS = ("after_dispatch", "after_execute")
 
 
 @dataclass
@@ -95,16 +97,63 @@ def session_secret() -> bytes:
     return _hex_secret("LOCKKEEPER_SESSION_SECRET", "the session cookie signing key")
 
 
+def _kill_hook_from_env() -> Hook | None:
+    raw_p = os.environ.get("LOCKKEEPER_TEST_KILL_P")
+    if raw_p is None:
+        return None
+    try:
+        p = float(raw_p)
+    except ValueError:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_P must be a number") from None
+    if not 0 < p <= 1:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_P must be in (0, 1]")
+    points = {
+        part.strip()
+        for part in os.environ.get("LOCKKEEPER_TEST_KILL_POINTS", ",".join(KILL_POINTS)).split(",")
+    }
+    unknown = points - set(KILL_POINTS)
+    if unknown:
+        raise ConfigError(
+            f"LOCKKEEPER_TEST_KILL_POINTS has unknown points: {', '.join(sorted(unknown))}"
+        )
+    raw_seed = os.environ.get("LOCKKEEPER_TEST_KILL_SEED")
+    try:
+        seed = int(raw_seed) if raw_seed else int.from_bytes(os.urandom(8), "big")
+    except ValueError:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_SEED must be an integer") from None
+    rng = random.Random(seed)
+    lock = threading.Lock()
+
+    def kill(point: str, worker: Worker) -> None:
+        del worker
+        if point not in points:
+            return
+        with lock:
+            hit = rng.random() < p
+        if hit:
+            sys.stderr.write(f"lockkeeper: test kill at {point}\n")
+            sys.stderr.flush()
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    return kill
+
+
 def hook_from_env() -> Hook | None:
-    """Return the restart-test hook, only when `LOCKKEEPER_TEST_HOOKS=1` asks for it.
+    """Return the crash-test hook, only when `LOCKKEEPER_TEST_HOOKS=1` asks for it.
 
     With `LOCKKEEPER_TEST_KILL_AT=after_dispatch` the process kills itself with SIGKILL right
     after an action is dispatched, which is how the restart test simulates a crash mid-write.
+    Otherwise `LOCKKEEPER_TEST_KILL_P` (a probability in (0, 1]) kills the process with that
+    probability at each point in `LOCKKEEPER_TEST_KILL_POINTS` (comma list of `after_dispatch`
+    and `after_execute`, default both); `LOCKKEEPER_TEST_KILL_SEED` makes the draws repeatable.
+
+    Raises:
+        ConfigError: The probability, a point or the seed is invalid.
     """
     if os.environ.get("LOCKKEEPER_TEST_HOOKS") != "1":
         return None
     if os.environ.get("LOCKKEEPER_TEST_KILL_AT") != TEST_KILL_POINT:
-        return None
+        return _kill_hook_from_env()
 
     def kill(point: str, worker: Worker) -> None:
         del worker

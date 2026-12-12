@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: lockkeeper
+resources:
+  - namespace.yaml
+  - mock-jira.yaml
+  - api.yaml
+  - worker.yaml
+configMapGenerator:
+  - name: lockkeeper-config
+    files:
+      - lockkeeper.toml

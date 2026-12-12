@@ -1,0 +1,13 @@
+# DOKS: no database here. The experiment driver creates the Secrets lockkeeper-db (managed
+# Postgres DSN) and lockkeeper-keys, and replaces the image string lockkeeper:dev.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lockkeeper-worker
+  labels:
+    app.kubernetes.io/name: lockkeeper-worker
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lockkeeper-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lockkeeper-worker
+        app.kubernetes.io/part-of: lockkeeper
+    spec:
+      terminationGracePeriodSeconds: 40
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: lockkeeper-worker
+      containers:
+        - name: worker
+          image: lockkeeper:dev
+          args:
+            - serve
+            - --role
+            - worker
+            - --threads
+            - "4"
+            - --host
+            - 0.0.0.0
+            - --health-port
+            - "8701"
+            - --scripted-load
+          ports:
+            - name: health
+              containerPort: 8701
+          env:
+            - name: LOCKKEEPER_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: LOCKKEEPER_DRAIN_S
+              value: "25"
+            - name: LOCKKEEPER_CONFIG
+              value: /etc/lockkeeper/lockkeeper.toml
+            - name: JIRA_BASE_URL
+              value: http://mock-jira:8710
+            - name: JIRA_EMAIL
+              value: placeholder@example.invalid
+            - name: JIRA_API_TOKEN
+              value: placeholder
+            - name: LOCKKEEPER_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-db
+                  key: dsn
+            - name: LOCKKEEPER_BINDING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-keys
+                  key: binding-key
+            - name: LOCKKEEPER_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-keys
+                  key: session-secret
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lockkeeper
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+      volumes:
+        - name: config
+          configMap:
+            name: lockkeeper-config

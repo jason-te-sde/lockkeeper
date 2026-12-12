@@ -1,0 +1,103 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lockkeeper-api
+  labels:
+    app.kubernetes.io/name: lockkeeper-api
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lockkeeper-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lockkeeper-api
+        app.kubernetes.io/part-of: lockkeeper
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: lockkeeper:dev
+          args:
+            - serve
+            - --role
+            - api
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8700"
+            - --scripted-load
+          ports:
+            - name: http
+              containerPort: 8700
+          env:
+            - name: LOCKKEEPER_CONFIG
+              value: /etc/lockkeeper/lockkeeper.toml
+            - name: JIRA_BASE_URL
+              value: http://mock-jira:8710
+            - name: JIRA_EMAIL
+              value: placeholder@example.invalid
+            - name: JIRA_API_TOKEN
+              value: placeholder
+            - name: LOCKKEEPER_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-db
+                  key: dsn
+            - name: LOCKKEEPER_BINDING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-keys
+                  key: binding-key
+            - name: LOCKKEEPER_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-keys
+                  key: session-secret
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lockkeeper
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: lockkeeper-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lockkeeper-api
+  labels:
+    app.kubernetes.io/name: lockkeeper-api
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: lockkeeper-api
+  ports:
+    - name: http
+      port: 8700
+      targetPort: http

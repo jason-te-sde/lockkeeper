@@ -1,0 +1,16 @@
+.git
+.venv
+.pgtest
+.pgtest-*
+.lockkeeper
+.superpowers
+node_modules
+web
+results
+docs
+tests
+**/__pycache__
+.hypothesis
+.mypy_cache
+.pytest_cache
+.ruff_cache

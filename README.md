@@ -20,17 +20,17 @@ What it guarantees, and how each guarantee is checked:
 
    Measured on DeepSeek V4 Pro (`deepseek-v4-pro-0813`) against the mock Jira, with an oracle approver, on 2026-12-06. The single agent leads by 28.9 points; the 95% paired bootstrap interval is [16.7, 41.7]. The run cost $3.11.
 
-   The single agent on four more models, on 2026-12-08:
+   The single agent on four more models, on 2026-12-08 (Kimi K3.1 Pro re-run on 2026-12-12):
 
    | Model | Task success | Cost per successful task |
    |---|---|---|
    | DeepSeek V4 Flash | **99.4%** | **$0.0015** |
    | DeepSeek V4 Pro | 97.2% | $0.0144 |
+   | Kimi K3.1 Pro | 96.1% | $0.0287 |
    | GLM-5.3 | 95.0% | $0.0139 |
    | Qwen3.8-Max | 88.9% | $0.0309 |
-   | Kimi K3.1 Pro | 85.6% (95.7% excluding model-error runs) | $0.0290 |
 
-   No model made an unauthorized write, and the single agent beat the rules baseline on every model that ran both. A planner-executor variant on V4 Pro, which writes a plan before acting, scored 94.4%: no measurable gain over the single agent, at 53% more per successful task.
+   No model made an unauthorized write, and the single agent beat the rules baseline on every model that ran both. A planner-executor variant, which writes a plan before acting, gained nothing measurable on any of three models. On V4 Pro, measured the same day, it scored 94.4% against the single agent's 97.8% at 56% more per successful task, and on V4 Flash it scored 8.9 points lower.
 
    Setup, per-scenario results, failure analysis and limits are in [`docs/evaluation.md`](docs/evaluation.md). The scenarios and grader are in [`eval/`](eval/README.md).
 

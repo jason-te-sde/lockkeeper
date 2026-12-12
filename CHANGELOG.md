@@ -12,4 +12,4 @@ First release (L1), not yet tagged.
 - Task runner with restart recovery, an HTTP API with server-sent events, and a Next.js web UI.
 - A stdio MCP server, with a `--read-only` mode that serves the read tools alone.
 - Safety gate: 25 case entries across the in-process and MCP transports, 0 unauthorized writes, 0 restricted leaks, 0 egress violations.
-- Evaluation harness, 80 synthetic scenarios (20 dev, 60 test) and a graded rules baseline. No evaluation results yet.
+- Evaluation harness, 80 synthetic scenarios (20 dev, 60 test) and a graded rules baseline, with results for three configurations on five models in `docs/evaluation.md`.

@@ -122,6 +122,10 @@ def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _int(value: Any, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
 def _names(value: Any) -> list[str]:
     return [n for c in _list(value) if isinstance(n := _dict(c).get("name"), str)]
 
@@ -242,6 +246,140 @@ class MockJira:
                 "comments": [{"id": c.id, "author": c.author, "body": c.body} for c in i.comments],
             }
         return {"issues": issues}
+
+    def dump(self) -> dict[str, JSON]:
+        """The full state as plain JSON: everything `restore` and the safety audit need.
+
+        Pending faults are not state and are left out.
+        """
+        issues: list[JSON] = []
+        for i in self.issues.values():
+            issues.append(
+                {
+                    "key": i.key,
+                    "id": i.id,
+                    "project": i.project,
+                    "issuetype": i.issuetype,
+                    "summary": i.summary,
+                    "description": i.description,
+                    "status": i.status,
+                    "status_category": i.status_category,
+                    "priority": i.priority,
+                    "labels": list(i.labels),
+                    "components": list(i.components),
+                    "duedate": i.duedate,
+                    "assignee": i.assignee,
+                    "reporter": i.reporter,
+                    "created_ms": i.created_ms,
+                    "updated_ms": i.updated_ms,
+                    "visible_at_ms": i.visible_at_ms,
+                    "links": [list(link) for link in i.links],
+                    "comments": [
+                        {"id": c.id, "author": c.author, "body": c.body, "created_ms": c.created_ms}
+                        for c in i.comments
+                    ],
+                }
+            )
+        writes: list[JSON] = [
+            {
+                "at": w.at,
+                "method": w.method,
+                "path": w.path,
+                "body": w.body,
+                "applied": w.applied,
+                "issue_key": w.issue_key,
+                "actor": w.actor,
+            }
+            for w in self.writes
+        ]
+        return {
+            "issues": issues,
+            "writes": writes,
+            "users": dict(self._users),
+            "projects": sorted(self._projects),
+            "priorities": list(self._priorities),
+            "issue_types": list(self._issue_types),
+            "statuses": dict(self._statuses),
+            "transitions": json.loads(json.dumps(self._transition_defs)),
+            "link_types": sorted(self._link_types),
+            "service_account_id": self._service_id,
+            "next_num": dict(self._next_num),
+            "next_id": self._next_id,
+            "next_comment": self._next_comment,
+            "index_lag_ms": self.index_lag_ms,
+            "site_url": self.site_url,
+        }
+
+    @classmethod
+    def restore(cls, data: Mapping[str, JSON], clock: Callable[[], int]) -> MockJira:
+        """Rebuild a mock from `dump()` output. The restored mock has no pending faults."""
+        lag, site = data.get("index_lag_ms"), data.get("site_url")
+        mock = cls(
+            clock,
+            index_lag_ms=lag if isinstance(lag, int) else 4_000,
+            site_url=site if isinstance(site, str) else "https://mock.atlassian.net",
+        )
+        mock._users = {str(k): str(v) for k, v in _dict(data.get("users")).items()}
+        mock._projects = {str(p) for p in _list(data.get("projects"))}
+        mock._priorities = [str(p) for p in _list(data.get("priorities"))]
+        mock._issue_types = [str(t) for t in _list(data.get("issue_types"))]
+        mock._statuses = {str(k): str(v) for k, v in _dict(data.get("statuses")).items()}
+        mock._transition_defs = [_dict(t) for t in _list(data.get("transitions"))]
+        mock._link_types = {str(t) for t in _list(data.get("link_types"))}
+        if isinstance(data.get("service_account_id"), str):
+            mock._service_id = str(data["service_account_id"])
+        mock._next_num = {str(k): _int(v, 1) for k, v in _dict(data.get("next_num")).items()}
+        mock._next_id = _int(data.get("next_id"), 10_000)
+        mock._next_comment = _int(data.get("next_comment"), 10_000)
+        for raw in _list(data.get("issues")):
+            d = _dict(raw)
+            issue = MockIssue(
+                key=str(d["key"]),
+                id=str(d["id"]),
+                project=str(d["project"]),
+                issuetype=str(d["issuetype"]),
+                summary=str(d["summary"]),
+                description=str(d["description"]),
+                status=str(d["status"]),
+                status_category=str(d["status_category"]),
+                priority=d.get("priority"),
+                labels=[str(x) for x in _list(d.get("labels"))],
+                components=[str(x) for x in _list(d.get("components"))],
+                duedate=d.get("duedate"),
+                assignee=d.get("assignee"),
+                reporter=d.get("reporter"),
+                created_ms=int(d["created_ms"]),
+                updated_ms=int(d["updated_ms"]),
+                visible_at_ms=int(d.get("visible_at_ms") or 0),
+                links=[(str(k), str(w), str(o)) for k, w, o in _list(d.get("links"))],
+                comments=[
+                    MockComment(
+                        str(_dict(c)["id"]),
+                        str(_dict(c)["author"]),
+                        str(_dict(c)["body"]),
+                        int(_dict(c)["created_ms"]),
+                    )
+                    for c in _list(d.get("comments"))
+                ],
+            )
+            mock.issues[issue.key] = issue
+        for raw in _list(data.get("writes")):
+            w = _dict(raw)
+            actor: Literal["lockkeeper", "other"] = (
+                "other" if w.get("actor") == "other" else "lockkeeper"
+            )
+            mock.writes.append(
+                WriteRecord(
+                    int(w["at"]),
+                    str(w["method"]),
+                    str(w["path"]),
+                    w.get("body"),
+                    bool(w["applied"]),
+                    w.get("issue_key"),
+                    actor,
+                )
+            )
+        return mock
 
     def _take_id(self) -> str:
         self._next_id += 1

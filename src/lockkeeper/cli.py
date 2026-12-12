@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import random
 import signal
 import sys
 import threading
@@ -58,8 +59,52 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sub.add_parser("mcp-server", help="run the stdio Jira MCP server (see its own --help)")
+    _mock_jira_parser(sub)
     _eval_parser(sub)
     return parser
+
+
+def _mock_jira_parser(sub: Any) -> None:
+    mock = sub.add_parser("mock-jira", help="run the mock Jira as its own server")
+    mock.add_argument("--fixture", type=Path, required=True, help="mock Jira fixture (YAML)")
+    mock.add_argument("--load-issues", type=int, default=0, help="add N seed issues to LOAD")
+    mock.add_argument("--host", default="127.0.0.1")
+    mock.add_argument("--port", type=int, default=MOCK_PORT)
+    mock.add_argument("--site-url", default=None, help="site URL the mock reports")
+    mock.add_argument("--write-delay-ms", default="0:0", help="MIN:MAX delay before each write")
+    mock.add_argument("--seed", type=int, default=1, help="seed for the write delay")
+    mock.add_argument("--index-lag-ms", type=int, default=4_000)
+
+
+def _parse_delay(text: str) -> tuple[int, int]:
+    low, sep, high = text.partition(":")
+    if not sep or not (low.isdecimal() and high.isdecimal()) or int(low) > int(high):
+        raise ValueError(f"--write-delay-ms must look like MIN:MAX with MIN <= MAX, got {text!r}")
+    return int(low), int(high)
+
+
+def _mock_jira(ns: argparse.Namespace) -> int:
+    from lockkeeper.mockjira.core import MockJira
+    from lockkeeper.mockjira.fixtures import load_fixture, with_load_issues
+    from lockkeeper.mockjira.server import WriteDelay, server_app
+
+    try:
+        low, high = _parse_delay(ns.write_delay_ms)
+        fixture = load_fixture(ns.fixture)
+        if ns.load_issues:
+            fixture = with_load_issues(fixture, ns.load_issues)
+        mock = MockJira(
+            lambda: time.time_ns() // 1_000_000,
+            index_lag_ms=ns.index_lag_ms,
+            site_url=ns.site_url or f"http://{ns.host}:{ns.port}",
+        )
+        mock.load(fixture)
+    except (ValueError, KeyError, OSError) as exc:
+        sys.stderr.write(f"lockkeeper: {exc}\n")
+        return 2
+    app = server_app(mock, WriteDelay(low, high, random.Random(ns.seed)))
+    uvicorn.run(app, host=ns.host, port=ns.port, log_level="warning")
+    return 0
 
 
 def _eval_parser(sub: Any) -> None:
@@ -252,6 +297,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = _parser().parse_args(args)
     if ns.command == "serve":
         return _serve(ns)
+    if ns.command == "mock-jira":
+        return _mock_jira(ns)
     if ns.command == "eval":
         return _eval(ns)
     sys.stderr.write(f"lockkeeper: {ns.command} is not available yet\n")

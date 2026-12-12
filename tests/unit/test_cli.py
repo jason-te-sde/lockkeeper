@@ -279,3 +279,11 @@ def test_a_signal_during_the_build_still_cleans_up(
     assert code == 0
     assert list(tmp_path.iterdir()) == []
     assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_mock_jira_rejects_a_bad_write_delay(capsys: pytest.CaptureFixture[str]) -> None:
+    from conftest import BASE_FIXTURE
+
+    code = cli.main(["mock-jira", "--fixture", str(BASE_FIXTURE), "--write-delay-ms", "9:1"])
+    assert code == 2
+    assert "MIN:MAX" in capsys.readouterr().err

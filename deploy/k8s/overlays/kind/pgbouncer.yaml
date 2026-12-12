@@ -1,0 +1,72 @@
+# DEV ONLY credentials (same as postgres.yaml). Session pooling: sluice holds advisory locks
+# and LISTEN/NOTIFY per connection, which transaction pooling would break.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  labels:
+    app.kubernetes.io/name: pgbouncer
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pgbouncer
+        app.kubernetes.io/part-of: lockkeeper
+    spec:
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.26.1-p0
+          env:
+            - name: DB_HOST
+              value: postgres
+            - name: DB_NAME
+              value: lockkeeper
+            - name: DB_USER
+              value: lockkeeper
+            - name: DB_PASSWORD # dev-only
+              value: lockkeeper
+            - name: AUTH_TYPE
+              value: scram-sha-256
+            - name: POOL_MODE
+              value: session
+            - name: MAX_CLIENT_CONN
+              value: "500"
+            - name: DEFAULT_POOL_SIZE
+              value: "50"
+            - name: LISTEN_PORT
+              value: "5432"
+          ports:
+            - name: pg
+              containerPort: 5432
+          readinessProbe:
+            tcpSocket:
+              port: pg
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  labels:
+    app.kubernetes.io/name: pgbouncer
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: pgbouncer
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg

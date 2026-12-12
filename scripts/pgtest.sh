@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Throwaway local Postgres for integration tests: scripts/pgtest.sh start|stop|dsn
+# Set PGTEST_PORT to run on another port (default 55433); each port has its own data dir.
 set -euo pipefail
 export LC_ALL=C
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR="$ROOT/.pgtest"
-PORT=55433
+PORT="${PGTEST_PORT:-55433}"
+if [ "$PORT" = 55433 ]; then
+  DIR="$ROOT/.pgtest"
+else
+  DIR="$ROOT/.pgtest-$PORT"
+fi
 DSN="postgresql://postgres@127.0.0.1:$PORT/lockkeeper"
 
 running() {

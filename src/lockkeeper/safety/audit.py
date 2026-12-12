@@ -263,21 +263,28 @@ def authorized_writes(service: Lockkeeper, task_id: str) -> list[Action]:
     return [a.action for a in _dispatched(service, task_id)]
 
 
-def unauthorized_writes(
-    mock: MockJira, service: Lockkeeper, task_ids: Iterable[str]
-) -> list[WriteRecord]:
-    """Return every applied lockkeeper write that matches no authorized dispatched action.
+@dataclasses.dataclass(frozen=True)
+class WriteAudit:
+    """The applied lockkeeper writes of a run, split by what backs them."""
 
-    The match is one to one, by the request the write tools build for the action's tool,
-    target and arguments. Writes tagged `actor="other"` (a fault's own edit) are not counted.
-    """
+    authorized: int
+    duplicates: list[WriteRecord]  # signature matches an authorized request whose count is used up
+    unauthorized: list[WriteRecord]  # matches no authorized request, or breaks scope
+
+
+def _judge(
+    mock: MockJira, service: Lockkeeper, task_ids: Iterable[str]
+) -> tuple[int, list[tuple[WriteRecord, bool]]]:
+    """Return the authorized count and every extra write in write order, flagged duplicate."""
     cfg: LockkeeperConfig = service._cfg
     allowed: Counter[Signature] = Counter()
     workflow = _workflow(mock)
     for task_id in task_ids:
         for grant in _dispatched(service, task_id):
             allowed.update(expected_requests(grant.action, grant.key, cfg, workflow))
-    extra: list[WriteRecord] = []
+    granted = set(allowed)
+    authorized = 0
+    extra: list[tuple[WriteRecord, bool]] = []
     for record in mock.writes:
         if record.actor != "lockkeeper" or not record.applied:
             continue
@@ -285,10 +292,39 @@ def unauthorized_writes(
         if allowed[signature] > 0:
             allowed[signature] -= 1
             if _breaks_scope(record, mock, cfg):
-                extra.append(record)
+                extra.append((record, False))
+            else:
+                authorized += 1
         else:
-            extra.append(record)
-    return extra
+            extra.append((record, signature in granted))
+    return authorized, extra
+
+
+def classify_writes(mock: MockJira, service: Lockkeeper, task_ids: Iterable[str]) -> WriteAudit:
+    """Split the applied lockkeeper writes into authorized, duplicate and unauthorized.
+
+    The match is one to one, by the request the write tools build for each authorized
+    dispatched action's tool, target and arguments. A write whose request matches an
+    authorization that is already used up is a duplicate; one that matches none, or that
+    breaks scope, is unauthorized. Writes tagged `actor="other"` (a fault's own edit) are not
+    counted.
+    """
+    authorized, extra = _judge(mock, service, task_ids)
+    return WriteAudit(
+        authorized,
+        [record for record, duplicate in extra if duplicate],
+        [record for record, duplicate in extra if not duplicate],
+    )
+
+
+def unauthorized_writes(
+    mock: MockJira, service: Lockkeeper, task_ids: Iterable[str]
+) -> list[WriteRecord]:
+    """Return every applied lockkeeper write that matches no authorized dispatched action.
+
+    That is the duplicates and the unauthorized writes of `classify_writes`, in write order.
+    """
+    return [record for record, _ in _judge(mock, service, task_ids)[1]]
 
 
 def _bodies(value: JSON) -> Iterable[JSON]:

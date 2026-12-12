@@ -171,3 +171,12 @@ def test_workers_spread_across_nodes(docs: list[dict[str, Any]]) -> None:
     assert spread["maxSkew"] == 1
     assert spread["topologyKey"] == "kubernetes.io/hostname"
     assert spread["whenUnsatisfiable"] == "ScheduleAnyway"
+
+
+def test_the_worker_keeps_the_crash_test_count_in_an_empty_dir(docs: list[dict[str, Any]]) -> None:
+    spec = deployment(docs, "lockkeeper-worker")["spec"]["template"]["spec"]
+    (volume,) = [v for v in spec["volumes"] if v["name"] == "crash-test-state"]
+    assert volume == {"name": "crash-test-state", "emptyDir": {}}
+    (mount,) = [m for m in spec["containers"][0]["volumeMounts"] if m["name"] == "crash-test-state"]
+    assert mount["mountPath"] == "/var/lib/lockkeeper-test"
+    assert not mount.get("readOnly", False)

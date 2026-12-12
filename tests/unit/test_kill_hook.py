@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import signal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,7 +10,13 @@ import pytest
 from lockkeeper.config import ConfigError
 from lockkeeper.wiring import hook_from_env
 
-ENV = ("LOCKKEEPER_TEST_HOOKS", "LOCKKEEPER_TEST_KILL_AT", "LOCKKEEPER_TEST_KILL_P")
+ENV = (
+    "LOCKKEEPER_TEST_HOOKS",
+    "LOCKKEEPER_TEST_KILL_AT",
+    "LOCKKEEPER_TEST_KILL_P",
+    "LOCKKEEPER_TEST_KILL_MAX",
+    "LOCKKEEPER_TEST_KILL_STATE",
+)
 
 
 @pytest.fixture
@@ -104,3 +111,88 @@ def test_kill_at_still_wins(kills: list[tuple[int, int]], monkeypatch: pytest.Mo
     assert kills == []
     fire(hook, "after_dispatch")
     assert kills == [(os.getpid(), signal.SIGKILL)]
+
+
+def budget_env(monkeypatch: pytest.MonkeyPatch, state: Path | None, maximum: str | None) -> None:
+    monkeypatch.setenv("LOCKKEEPER_TEST_HOOKS", "1")
+    monkeypatch.setenv("LOCKKEEPER_TEST_KILL_P", "1")
+    if maximum is not None:
+        monkeypatch.setenv("LOCKKEEPER_TEST_KILL_MAX", maximum)
+    if state is not None:
+        monkeypatch.setenv("LOCKKEEPER_TEST_KILL_STATE", str(state))
+
+
+def test_the_kill_budget_stops_kills_and_counts_them_in_the_state_file(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "kills"
+    budget_env(monkeypatch, state, "2")
+    hook = hook_from_env()
+    assert hook is not None
+    for _ in range(5):
+        fire(hook, "after_dispatch")
+    assert len(kills) == 2
+    assert state.read_text().strip() == "2"
+    assert [p.name for p in tmp_path.iterdir()] == ["kills"]  # no temp file left behind
+
+
+def test_the_kill_budget_survives_a_restart_of_the_process(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "kills"
+    state.write_text("1\n")
+    budget_env(monkeypatch, state, "2")
+    hook = hook_from_env()
+    assert hook is not None
+    fire(hook, "after_dispatch")
+    fire(hook, "after_dispatch")
+    assert len(kills) == 1  # one kill was already spent before this process started
+    assert state.read_text().strip() == "2"
+
+
+def test_the_count_is_written_before_the_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "kills"
+    seen: list[str] = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: seen.append(state.read_text().strip()))
+    for name in (*ENV, "LOCKKEEPER_TEST_KILL_POINTS", "LOCKKEEPER_TEST_KILL_SEED"):
+        monkeypatch.delenv(name, raising=False)
+    budget_env(monkeypatch, state, "3")
+    hook = hook_from_env()
+    assert hook is not None
+    fire(hook, "after_dispatch")
+    assert seen == ["1"]
+
+
+def test_without_a_budget_the_hook_never_touches_a_state_file(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "kills"
+    budget_env(monkeypatch, state, None)
+    hook = hook_from_env()
+    assert hook is not None
+    for _ in range(3):
+        fire(hook, "after_dispatch")
+    assert len(kills) == 3
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("maximum", ["0", "-1", "abc", "1.5", ""])
+def test_a_bad_budget_is_a_config_error(
+    kills: list[tuple[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    maximum: str,
+) -> None:
+    budget_env(monkeypatch, tmp_path / "kills", maximum)
+    with pytest.raises(ConfigError):
+        hook_from_env()
+
+
+def test_a_budget_without_a_state_file_is_a_config_error(
+    kills: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budget_env(monkeypatch, None, "2")
+    with pytest.raises(ConfigError):
+        hook_from_env()

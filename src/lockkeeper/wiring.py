@@ -123,6 +123,54 @@ def session_secret() -> bytes:
     return _hex_secret("LOCKKEEPER_SESSION_SECRET", "the session cookie signing key")
 
 
+class _KillBudget:
+    """A pod's crash-test kill count, kept in a file that outlives the container.
+
+    The file sits in an emptyDir, so a restarted container does not start from zero.
+    """
+
+    def __init__(self, path: Path, maximum: int) -> None:
+        self.path = path
+        self.maximum = maximum
+
+    def spend(self) -> bool:
+        """Count one kill and say whether it may happen; call under a lock.
+
+        The count is durable before this returns True, so a SIGKILL right after cannot lose it.
+        """
+        try:
+            count = int(self.path.read_text(encoding="utf-8").strip())
+        except FileNotFoundError:
+            count = 0
+        except ValueError:
+            return False  # an unreadable count: do not kill rather than risk an unbounded loop
+        if count >= self.maximum:
+            return False
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(f"{count + 1}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self.path)
+        return True
+
+
+def _kill_budget_from_env() -> _KillBudget | None:
+    raw_max = os.environ.get("LOCKKEEPER_TEST_KILL_MAX")
+    state = os.environ.get("LOCKKEEPER_TEST_KILL_STATE")
+    if raw_max is None:
+        return None
+    try:
+        maximum = int(raw_max)
+    except ValueError:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_MAX must be an integer") from None
+    if maximum < 1:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_MAX must be at least 1")
+    if not state:
+        raise ConfigError("LOCKKEEPER_TEST_KILL_MAX needs LOCKKEEPER_TEST_KILL_STATE")
+    return _KillBudget(Path(state), maximum)
+
+
 def _kill_hook_from_env() -> Hook | None:
     raw_p = os.environ.get("LOCKKEEPER_TEST_KILL_P")
     if raw_p is None:
@@ -149,6 +197,7 @@ def _kill_hook_from_env() -> Hook | None:
         raise ConfigError("LOCKKEEPER_TEST_KILL_SEED must be an integer") from None
     rng = random.Random(seed)
     lock = threading.Lock()
+    budget = _kill_budget_from_env()
 
     def kill(point: str, worker: Worker) -> None:
         del worker
@@ -156,6 +205,8 @@ def _kill_hook_from_env() -> Hook | None:
             return
         with lock:
             hit = rng.random() < p
+            if hit and budget is not None:
+                hit = budget.spend()
         if hit:
             sys.stderr.write(f"lockkeeper: test kill at {point}\n")
             sys.stderr.flush()
@@ -172,9 +223,13 @@ def hook_from_env() -> Hook | None:
     Otherwise `LOCKKEEPER_TEST_KILL_P` (a probability in (0, 1]) kills the process with that
     probability at each point in `LOCKKEEPER_TEST_KILL_POINTS` (comma list of `after_dispatch`
     and `after_execute`, default both); `LOCKKEEPER_TEST_KILL_SEED` makes the draws repeatable.
+    `LOCKKEEPER_TEST_KILL_MAX` (an integer >= 1) caps the kills per pod: each one is counted in
+    the file `LOCKKEEPER_TEST_KILL_STATE` before the process dies, and once the count reaches the
+    cap the hook stops killing. Without MAX the hook kills without limit.
 
     Raises:
-        ConfigError: The probability, a point or the seed is invalid.
+        ConfigError: The probability, a point, the seed or the kill cap is invalid, or the cap
+            has no state file.
     """
     if os.environ.get("LOCKKEEPER_TEST_HOOKS") != "1":
         return None

@@ -43,7 +43,10 @@ HOOK_VARS = (
     "LOCKKEEPER_TEST_KILL_P",
     "LOCKKEEPER_TEST_KILL_POINTS",
     "LOCKKEEPER_TEST_KILL_SEED",
+    "LOCKKEEPER_TEST_KILL_MAX",
+    "LOCKKEEPER_TEST_KILL_STATE",
 )
+HOOK_STATE_PATH = "/var/lib/lockkeeper-test/kills"
 INFRA = ("postgres", "pgbouncer", "mock-jira")
 MAX_ROUNDS = 100_000  # a hard cap on chaos rounds; the clock ends a run long before it
 
@@ -73,10 +76,13 @@ class Params:
     smoke_tasks: int = 20
     smoke_deadline_s: float = 300.0
     # E1: worker kills (†)
-    e1_clients: int = 16
-    e1_tasks: int = 400
+    e1_clients: int = 32
+    e1_tasks: int = 600
     e1_interval: tuple[float, float] = (15.0, 30.0)
-    e1_hook_p: float = 0.2
+    # Each in-place crash raises the pod's CrashLoopBackOff step, so crashes per pod are bounded.
+    e1_kills_per_pod: int = 4
+    e1_hook_p: float = 0.02
+    e1_hook_max_per_pod: int = 4
     e1_hook_points: str = "after_dispatch,after_execute"
     e1_min_interrupted: int = 10
     # E2: rolling deploys (†)
@@ -92,6 +98,7 @@ class Params:
     e3_tasks_per_client: int = 4
     e3_deadline_s: float = 900.0
     # Driver mechanics
+    nodes_ready_s: float = 180.0  # (†) kind's --wait covers the control plane only
     kubectl_s: float = 60.0
     rollout_s: float = 300.0
     poll_s: float = 2.0
@@ -258,9 +265,31 @@ def render(ctx: Ctx, target: str, image: str | None = None) -> str:
 # fit ---------------------------------------------------------------------------------------
 
 
+def _ready_nodes(ctx: Ctx) -> list[dict[str, Any]]:
+    """Return the nodes once all are Ready; after `nodes_ready_s` return them as they are."""
+    latest: list[dict[str, Any]] = []
+
+    def all_ready() -> bool:
+        nonlocal latest
+        latest = kube_json(ctx, ["get", "nodes"], namespaced=False)["items"]
+        return all(k8s.node_ready(n) for n in latest)
+
+    try:
+        wait_until(
+            all_ready,
+            deadline_s=PARAMS.nodes_ready_s,
+            what="nodes did not become Ready",
+            every_s=PARAMS.poll_s,
+        )
+    except TimeoutError:
+        waiting = [n["metadata"]["name"] for n in latest if not k8s.node_ready(n)]
+        ctx.log(f"fit: nodes not Ready after {PARAMS.nodes_ready_s:.0f}s: {waiting}")
+    return latest
+
+
 def fit(ctx: Ctx, target: str) -> int:
     """Check that the workload, one surge pod each and the Jobs fit on the cluster."""
-    nodes = kube_json(ctx, ["get", "nodes"], namespaced=False)["items"]
+    nodes = _ready_nodes(ctx)
     pods = kube_json(ctx, ["get", "pods", "--all-namespaces"], namespaced=False)["items"]
     manifests = [d for d in yaml.safe_load_all(render(ctx, target)) if d]
     wanted = k8s.workload_pods(manifests)
@@ -294,6 +323,11 @@ def fit(ctx: Ctx, target: str) -> int:
                 "other_pods": others[name],
             }
             for name in sorted(allocatable)
+        },
+        "excluded": {
+            n["metadata"]["name"]: reason
+            for n in nodes
+            if (reason := k8s.exclusion_reason(n)) is not None
         },
         "free": {name: res.as_json() for name, res in free.items()},
         "needed": needed.as_json(),
@@ -334,13 +368,32 @@ def deploy(ctx: Ctx, target: str, image: str, dsn_file: Path | None) -> int:
         register_secret(dsn)
         apply(ctx, k8s.secret_manifest("lockkeeper-db", {"dsn": dsn}))
         ctx.log("secret lockkeeper-db created from the DSN file")
-    apply(ctx, render(ctx, target, image))
-    names = [d["metadata"]["name"] for d in kube_json(ctx, ["get", "deployments"])["items"]]
-    names.sort(key=lambda n: (INFRA.index(n) if n in INFRA else len(INFRA), n))
-    for name in names:
+    docs = [d for d in yaml.safe_load_all(render(ctx, target, image)) if d]
+    # Stage 1: everything but the application, so Postgres and PgBouncer are up before the API
+    # and the workers start; a pod that starts early crashes and enters the experiment already
+    # in CrashLoopBackOff.
+    stage2 = [d for d in docs if _is_application(d)]
+    stage1 = [d for d in docs if not _is_application(d)]
+    infra = sorted(
+        (d["metadata"]["name"] for d in stage1 if d.get("kind") == "Deployment"),
+        key=lambda n: (INFRA.index(n), n),
+    )
+    if stage1:
+        apply(ctx, yaml.safe_dump_all(stage1))
+    for name in infra:
         rollout_status(ctx, name)
-    ctx.log(f"deploy: {len(names)} deployments ready")
+    names = [d["metadata"]["name"] for d in stage2]
+    if stage2:
+        apply(ctx, yaml.safe_dump_all(stage2))
+        for name in names:
+            rollout_status(ctx, name)
+    ctx.log(f"deploy: {len(infra) + len(names)} deployments ready")
     return 0
+
+
+def _is_application(doc: Mapping[str, Any]) -> bool:
+    """A Deployment that is not one of the infrastructure the application depends on."""
+    return doc.get("kind") == "Deployment" and doc["metadata"]["name"] not in INFRA
 
 
 def rollout_status(ctx: Ctx, deployment: str) -> int:
@@ -663,10 +716,37 @@ def worker_pods(ctx: Ctx, tracker: RestartTracker | None = None) -> list[dict[st
 
 def worker_restarts(pod: Mapping[str, Any]) -> int:
     """Return the restart count of a pod's worker container."""
+    status = _worker_status(pod)
+    return int(status.get("restartCount", 0)) if status else 0
+
+
+def _worker_status(pod: Mapping[str, Any]) -> Mapping[str, Any] | None:
     for status in pod.get("status", {}).get("containerStatuses", []):
         if status.get("name") == "worker":
-            return int(status.get("restartCount", 0))
-    return 0
+            found: Mapping[str, Any] = status
+            return found
+    return None
+
+
+def running_container_id(pod: Mapping[str, Any]) -> str | None:
+    """Return the ID of the worker container that is running now, if one is."""
+    status = _worker_status(pod)
+    running = (status or {}).get("state", {}).get("running")
+    if status is None or running is None:
+        return None
+    found = running.get("containerID") or status.get("containerID")
+    return str(found) if found else None
+
+
+def terminated_record(pod: Mapping[str, Any], container_id: str) -> Mapping[str, Any] | None:
+    """Return the pod's terminated record of the worker container `container_id`, if it has one."""
+    status = _worker_status(pod) or {}
+    for where in ("state", "lastState"):
+        done = status.get(where, {}).get("terminated")
+        if done and done.get("containerID") == container_id:
+            record: Mapping[str, Any] = done
+            return record
+    return None
 
 
 def kill(ctx: Ctx, mode: str, pod: str) -> int:
@@ -680,10 +760,23 @@ def kill(ctx: Ctx, mode: str, pod: str) -> int:
     return kube(ctx, cmd, check=False).returncode
 
 
-def verify_kill(ctx: Ctx, mode: str, name: str, uid: str, restarts_before: int) -> bool:
-    """Say whether cluster state shows the kill: a restart, or the pod gone or replaced."""
+def verify_kill(
+    ctx: Ctx, mode: str, name: str, uid: str, container_id: str | None
+) -> tuple[bool, int | None]:
+    """Say whether cluster state shows the kill, and the exit code of the killed container.
+
+    A SIGKILL shows when the same pod records the container that was running as terminated, or
+    runs a different container. The restart count is no proof: in CrashLoopBackOff the kubelet
+    raises it only when it starts the new container, after the back-off delay. A force-delete
+    shows when the pod is gone or has a new uid.
+    """
+    exit_code: int | None = None
+    if mode == "sigkill" and container_id is None:
+        ctx.log(f"verify: {name} had no running container id; the kill cannot be verified")
+        return False, None
 
     def shown() -> bool:
+        nonlocal exit_code
         proc = kube(ctx, ["get", "pod", name, "-o", "json"], check=False)
         if proc.returncode != 0:
             gone = "NotFound" in proc.stderr or "not found" in proc.stderr
@@ -691,7 +784,16 @@ def verify_kill(ctx: Ctx, mode: str, name: str, uid: str, restarts_before: int) 
         pod = json.loads(proc.stdout)
         if mode == "force-delete":
             return str(pod["metadata"]["uid"]) != uid
-        return str(pod["metadata"]["uid"]) == uid and worker_restarts(pod) > restarts_before
+        if str(pod["metadata"]["uid"]) != uid:
+            return False
+        assert container_id is not None
+        done = terminated_record(pod, container_id)
+        if done is not None:
+            code = done.get("exitCode")
+            exit_code = int(code) if code is not None else None
+            return True
+        now = running_container_id(pod)
+        return now is not None and now != container_id
 
     try:
         wait_until(
@@ -701,8 +803,8 @@ def verify_kill(ctx: Ctx, mode: str, name: str, uid: str, restarts_before: int) 
             every_s=PARAMS.verify_every_s,
         )
     except TimeoutError:
-        return False
-    return True
+        return False, None
+    return True, exit_code
 
 
 @dataclass
@@ -745,6 +847,7 @@ def chaos(
     rng = random.Random(seed)
     end = time.monotonic() + max_s
     stats = ChaosStats()
+    per_pod = Counter[str]()
     for _ in range(MAX_ROUNDS):
         if time.monotonic() >= end or job_done():
             break
@@ -764,12 +867,20 @@ def chaos(
         if not pods:
             ctx.log("chaos: no Ready worker to kill this round")
             continue
-        pod = rng.choice(pods)
+        # Every in-place kill raises the pod's CrashLoopBackOff step, so a pod is killed at most
+        # `e1_kills_per_pod` times in a phase.
+        eligible = [p for p in pods if per_pod[p["metadata"]["name"]] < PARAMS.e1_kills_per_pod]
+        if not eligible:
+            ctx.log(f"chaos: every Ready worker is at the kill cap of {PARAMS.e1_kills_per_pod}")
+            continue
+        pod = rng.choice(eligible)
         mode = modes[stats.kills % len(modes)]
         name = pod["metadata"]["name"]
+        container_id = running_container_id(pod)
         rc = kill(ctx, mode, name)
-        verified = verify_kill(
-            ctx, mode, name, str(pod["metadata"].get("uid")), worker_restarts(pod)
+        per_pod[name] += 1
+        verified, exit_code = verify_kill(
+            ctx, mode, name, str(pod["metadata"].get("uid")), container_id
         )
         ctx.append_json(
             "kills.jsonl",
@@ -780,6 +891,7 @@ def chaos(
                 "node": pod["spec"].get("nodeName"),
                 "rc": rc,
                 "verified": verified,
+                "exit_code": exit_code,
             },
         )
         stats.kills += 1
@@ -841,8 +953,11 @@ def rollouts(
 # hooks, scale, collect ---------------------------------------------------------------------
 
 
-def set_hooks(ctx: Ctx, p: float, points: str) -> None:
-    """Turn the in-process kill hook on for every worker and wait for the rollout."""
+def set_hooks(ctx: Ctx, p: float, points: str, max_per_pod: int) -> None:
+    """Turn the in-process kill hook on for every worker and wait for the rollout.
+
+    Each worker pod crashes at most `max_per_pod` times; the count lives in the pod's emptyDir.
+    """
     kube(
         ctx,
         [
@@ -852,6 +967,8 @@ def set_hooks(ctx: Ctx, p: float, points: str) -> None:
             "LOCKKEEPER_TEST_HOOKS=1",
             f"LOCKKEEPER_TEST_KILL_P={p}",
             f"LOCKKEEPER_TEST_KILL_POINTS={points}",
+            f"LOCKKEEPER_TEST_KILL_MAX={max_per_pod}",
+            f"LOCKKEEPER_TEST_KILL_STATE={HOOK_STATE_PATH}",
         ],
     )
     rollout_status(ctx, "lockkeeper-worker")
@@ -997,11 +1114,13 @@ def phase(
     reject: float = PARAMS.reject,
     approve_delay: str = PARAMS.approve_delay,
     side: Side | None = None,
+    evidence: bool = False,
 ) -> Outcome:
     """Load, audit and collect one run; `side` (chaos, rollouts) runs while the Job runs.
 
     A step that raises is recorded and the phase is marked failed, but the audit (when the load
-    Job was created) and the collect always run.
+    Job was created) and the collect always run. With `evidence`, too few interrupted dispatches
+    in the audit fail the phase, in outcome.json as well as in the return value.
     """
     check_run_name(run_name)
     pctx = ctx.child(run_name)
@@ -1092,6 +1211,8 @@ def phase(
     except Exception as exc:
         pctx.log(f"phase {run_name}: step collect failed: {exc!r}")
         outcome.raised("collect", exc)
+    if evidence:
+        _need_evidence(ctx, run_name, outcome)
     pctx.save_json(
         "outcome.json",
         {
@@ -1227,9 +1348,8 @@ def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path |
     plan = Plan(ctx, name, _phase_names(name))
 
     def go(run_name: str, evidence: bool = False, **kwargs: Any) -> None:
-        outcome = phase(ctx, run_name, deadline_s=kwargs.pop("deadline_s", p.deadline_s), **kwargs)
-        if evidence:
-            _need_evidence(ctx, run_name, outcome)
+        deadline_s = kwargs.pop("deadline_s", p.deadline_s)
+        outcome = phase(ctx, run_name, deadline_s=deadline_s, evidence=evidence, **kwargs)
         plan.record(run_name, outcome)
 
     try:
@@ -1251,7 +1371,7 @@ def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path |
                     side=_chaos_side([mode]),
                 )
             try:
-                set_hooks(ctx, p.e1_hook_p, p.e1_hook_points)
+                set_hooks(ctx, p.e1_hook_p, p.e1_hook_points, p.e1_hook_max_per_pod)
                 go("e1hook", evidence=True, clients=p.e1_clients, tasks=p.e1_tasks)
             except Exception as exc:
                 plan.broke("set-hooks or e1hook", exc)
@@ -1335,6 +1455,7 @@ def _parser() -> argparse.ArgumentParser:
     p = add("set-hooks")
     p.add_argument("--p", type=float, required=True)
     p.add_argument("--points", required=True)
+    p.add_argument("--max", type=int, default=PARAMS.e1_hook_max_per_pod)
     add("clear-hooks")
     p = add("scale")
     p.add_argument("--workers", type=int, required=True)
@@ -1388,7 +1509,7 @@ def _dispatch(ctx: Ctx, ns: argparse.Namespace) -> int:
         )
         return 0 if rolled.done == ns.times and not rolled.bad else 1
     if command == "set-hooks":
-        set_hooks(ctx, ns.p, ns.points)
+        set_hooks(ctx, ns.p, ns.points, ns.max)
     elif command == "clear-hooks":
         clear_hooks(ctx)
     elif command == "scale":

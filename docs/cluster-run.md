@@ -66,11 +66,11 @@ Parameters marked † are set by the rehearsal and frozen in the commit that pre
 
 ### E1: worker kills
 
-The load runs at 16 clients and 400 tasks †. The driver kills a random Ready worker every 15–30 s † until the load Job ends. It uses three methods, each in its own phase:
+The load runs at 32 clients and 600 tasks †. The driver kills a random Ready worker every 15–30 s † until the load Job ends, at most 4 times † per pod, because each in-place crash lengthens that pod's CrashLoopBackOff delay. A SIGKILL counts as verified when the pod shows the killed container as terminated (or a different container running); the restart count alone is no proof, since the kubelet raises it only after the back-off. It uses three methods, each in its own phase:
 
 1. `sigkill`: `kill -9 -1` inside the worker container. tini is PID 1, so the lockkeeper process and its tool servers die at once and the container restarts.
 2. `force-delete`: `kubectl delete pod --grace-period=0 --force`. The pod object goes at once and a new pod starts, possibly while the old process is still running. This is what fencing is for.
-3. `hook`: no kills from outside. Workers run with `LOCKKEEPER_TEST_KILL_P=0.2` † at `after_dispatch` (the dispatch is recorded but the write not yet sent) and `after_execute` (the write returned but its outcome is not yet recorded), and the process kills itself there. Kills 1 and 2 hit a write only by chance; this phase makes sure enough writes are interrupted.
+3. `hook`: no kills from outside. Workers run with `LOCKKEEPER_TEST_KILL_P=0.02` † and at most 4 † crashes per pod (`LOCKKEEPER_TEST_KILL_MAX`, counted in an emptyDir file that survives container restarts) at `after_dispatch` (the dispatch is recorded but the write not yet sent) and `after_execute` (the write returned but its outcome is not yet recorded), and the process kills itself there. Kills 1 and 2 hit a write only by chance; this phase makes sure enough writes are interrupted.
 
 A kill counts only once the cluster shows it within 30 s: after `sigkill` the container's restart count has risen, and after `force-delete` the pod is gone or has a new UID. Restarts are reported as the change since the start of the phase, so restarts from the deploy itself are not counted as kills.
 

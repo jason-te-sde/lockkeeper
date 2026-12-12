@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from lockkeeper.cluster import driver, k8s
 
@@ -39,6 +40,31 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: mock-jira}
+"""
+OVERLAY = """
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lockkeeper-api}
+spec: {template: {spec: {containers: [{name: api, image: lockkeeper:dev}]}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mock-jira}
+spec: {template: {spec: {containers: [{name: mock-jira, image: mock:1}]}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres}
+spec: {template: {spec: {containers: [{name: postgres, image: postgres:16}]}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lockkeeper-worker}
+spec: {template: {spec: {containers: [{name: worker, image: lockkeeper:dev}]}}}
 """
 WORKER_DEPLOY = {
     "spec": {
@@ -100,13 +126,23 @@ def install(monkeypatch: pytest.MonkeyPatch, respond: Responder) -> Fake:
 
 
 def node(
-    name: str, cpu: str, memory: str = "8Gi", taints: list[dict[str, str]] | None = None
+    name: str,
+    cpu: str,
+    memory: str = "8Gi",
+    taints: list[dict[str, str]] | None = None,
+    ready: bool = True,
+    cordoned: bool = False,
 ) -> Any:
     spec: dict[str, Any] = {"taints": taints} if taints else {}
+    if cordoned:
+        spec["unschedulable"] = True
     return {
         "metadata": {"name": name},
         "spec": spec,
-        "status": {"allocatable": {"cpu": cpu, "memory": memory}},
+        "status": {
+            "allocatable": {"cpu": cpu, "memory": memory},
+            "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
+        },
     }
 
 
@@ -165,15 +201,75 @@ def test_fit_reports_a_placement_and_fails_when_a_pod_cannot_fit(
     assert set(roomy["placement"].values()) <= {"a", "b"}
 
 
+def test_fit_waits_until_every_node_is_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    taint = [{"key": "node.kubernetes.io/not-ready", "effect": "NoSchedule"}]
+    reads = {"n": 0}
+
+    def respond(cmd: list[str], _: str | None) -> tuple[int, str, str]:
+        if has(cmd, "get", "nodes"):
+            reads["n"] += 1
+            up = reads["n"] >= 3
+            nodes = [
+                node("w1", "8000m", ready=up, taints=None if up else taint),
+                node("w2", "8000m", ready=up, taints=None if up else taint),
+            ]
+            return 0, json.dumps({"items": nodes}), ""
+        if has(cmd, "get", "pods"):
+            return 0, json.dumps({"items": []}), ""
+        if "kustomize" in cmd:
+            return 0, KUSTOMIZE, ""
+        raise AssertionError(cmd)
+
+    install(monkeypatch, respond)
+    assert driver.main(["fit", "--target", "doks", "--out", str(tmp_path)]) == 0
+    result = json.loads((tmp_path / "fit.json").read_text())
+    assert reads["n"] >= 3
+    assert sorted(result["nodes"]) == ["w1", "w2"]
+    assert result["excluded"] == {}
+
+
+def test_fit_explains_every_excluded_node_when_nodes_never_become_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, nodes_ready_s=0.05))
+    nodes = [
+        node(
+            "cp",
+            "8000m",
+            taints=[{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}],
+        ),
+        node(
+            "w1",
+            "8000m",
+            ready=False,
+            taints=[{"key": "node.kubernetes.io/not-ready", "effect": "NoSchedule"}],
+        ),
+        node("w2", "8000m", cordoned=True),
+        node("w3", "8000m"),
+    ]
+    install(monkeypatch, fit_responder(nodes, []))
+    driver.main(["fit", "--target", "doks", "--out", str(tmp_path)])
+    result = json.loads((tmp_path / "fit.json").read_text())
+    assert sorted(result["nodes"]) == ["w3"]
+    assert set(result["excluded"]) == {"cp", "w1", "w2"}
+    assert "node-role.kubernetes.io/control-plane" in result["excluded"]["cp"]
+    assert "node.kubernetes.io/not-ready" in result["excluded"]["w1"]
+    assert "cordoned" in result["excluded"]["w2"]
+    log = (tmp_path / "steps.log").read_text()
+    assert "not Ready" in log
+    assert "w1" in log
+
+
 def deploy_responder(secret_exists: bool = False) -> Responder:
     def respond(cmd: list[str], _: str | None) -> tuple[int, str, str]:
         if has(cmd, "get", "secret"):
             return (0, "secret/lockkeeper-keys", "") if secret_exists else (1, "", "NotFound")
         if "kustomize" in cmd:
-            return 0, "image: lockkeeper:dev\n", ""
-        if has(cmd, "get", "deployments"):
-            names = ["lockkeeper-api", "postgres", "mock-jira"]
-            return 0, json.dumps({"items": [{"metadata": {"name": n}} for n in names]}), ""
+            return 0, OVERLAY, ""
         return 0, "", ""
 
     return respond
@@ -208,15 +304,48 @@ def test_deploy_never_writes_a_secret_value_to_steps_log(
             assert value not in path.read_text()
     assert (out / "steps.log").read_text().count("\n") >= 5
     # The image tag is replaced in what is applied, and every rollout is waited for.
-    applied = [inp for cmd, inp, _ in fake.calls if inp == "image: reg/lockkeeper:1\n"]
-    assert applied
+    assert any(
+        inp and "reg/lockkeeper:1" in inp and "lockkeeper:dev" not in inp
+        for _, inp, _ in fake.calls
+    )
     rollouts = [c for c, _, _ in fake.calls if has(c, "rollout", "status")]
     assert [c[c.index("rollout") + 2] for c in rollouts] == [
         "deploy/postgres",
         "deploy/mock-jira",
         "deploy/lockkeeper-api",
+        "deploy/lockkeeper-worker",
     ]
     assert all("--timeout=300s" in c for c in rollouts)
+
+
+def staged_events(fake: Fake) -> list[str]:
+    """Reduce the calls to `apply:<deployments in it>` and `rollout:<name>` events, in order."""
+    events = []
+    for cmd, inp, _ in fake.calls:
+        if has(cmd, "apply") and inp:
+            docs = [d for d in yaml.safe_load_all(inp) if d]
+            if any(d.get("kind") in ("Deployment", "Service") for d in docs):
+                names = sorted(d["metadata"]["name"] for d in docs if d["kind"] == "Deployment")
+                events.append("apply:" + ",".join(names))
+        elif has(cmd, "rollout", "status"):
+            events.append("rollout:" + cmd[cmd.index("rollout") + 2].removeprefix("deploy/"))
+    return events
+
+
+def test_deploy_starts_the_application_only_after_the_infrastructure_is_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = install(monkeypatch, deploy_responder(secret_exists=True))
+    args = ["deploy", "--target", "kind", "--image", "lockkeeper:dev", "--out", str(tmp_path)]
+    assert driver.main(args) == 0
+    assert staged_events(fake) == [
+        "apply:mock-jira,postgres",
+        "rollout:postgres",
+        "rollout:mock-jira",
+        "apply:lockkeeper-api,lockkeeper-worker",
+        "rollout:lockkeeper-api",
+        "rollout:lockkeeper-worker",
+    ]
 
 
 def test_deploy_keeps_existing_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -394,9 +523,19 @@ class Cluster:
 
     def __init__(self) -> None:
         self.pods: dict[str, dict[str, Any]] = {
-            f"lockkeeper-worker-{n}": {"uid": f"uid-{n}", "restarts": 0, "ready": True}
+            f"lockkeeper-worker-{n}": {
+                "uid": f"uid-{n}",
+                "restarts": 0,
+                "ready": True,
+                "gen": 0,
+                "cid": f"containerd://w{n}-0",
+                "last": None,
+                "waiting": False,
+            }
             for n in range(3)
         }
+        self.crash_loop = False  # a kill leaves the pod waiting out a back-off, restartCount flat
+        self.interrupted = 99
         self.replicas = 3
         self.restarts = 0
         self.restart_rc = 0
@@ -414,6 +553,20 @@ class Cluster:
         self.calls: list[list[str]] = []
         self.counter = "1"
 
+    def container_status(self, info: dict[str, Any]) -> dict[str, Any]:
+        status: dict[str, Any] = {"name": "worker", "restartCount": info["restarts"]}
+        if info["waiting"]:
+            status["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
+        else:
+            status["state"] = {"running": {"startedAt": "2026-12-12T00:00:00Z"}}
+        if info["cid"] is not None:
+            status["containerID"] = info["cid"]
+        if info["last"] is not None:
+            status["lastState"] = {
+                "terminated": {"containerID": info["last"], "exitCode": 137, "reason": "Error"}
+            }
+        return status
+
     def pod_json(self, name: str) -> dict[str, Any]:
         info = self.pods[name]
         return {
@@ -425,7 +578,7 @@ class Cluster:
             "spec": {"nodeName": "node-0"},
             "status": {
                 "conditions": [{"type": "Ready", "status": "True" if info["ready"] else "False"}],
-                "containerStatuses": [{"name": "worker", "restartCount": info["restarts"]}],
+                "containerStatuses": [self.container_status(info)],
             },
         }
 
@@ -495,7 +648,11 @@ class Cluster:
             summary = {"requested": self.tasks, "tasks": self.tasks, "errors": 0}
             return 0, recs + f"SUMMARY {json.dumps(summary)}\n", ""
         if rest[:1] == ["logs"] and rest[1].startswith("job/audit-"):
-            return 0, json.dumps({"pass": True, "crash": {"interrupted_dispatches": 99}}), ""
+            return (
+                0,
+                json.dumps({"pass": True, "crash": {"interrupted_dispatches": self.interrupted}}),
+                "",
+            )
         if rest[:1] == ["logs"]:
             return 0, "", ""
         if rest[:2] == ["rollout", "restart"]:
@@ -512,7 +669,15 @@ class Cluster:
             self.kills += 1
             name = cmd[cmd.index("exec") + 1]
             if self.exec_effective and name in self.pods:
-                self.pods[name]["restarts"] += 1
+                info = self.pods[name]
+                info["last"] = info["cid"]
+                info["gen"] += 1
+                info["cid"] = f"containerd://{name}-{info['gen']}"
+                if self.crash_loop:
+                    info["waiting"] = True
+                    info["ready"] = False
+                else:
+                    info["restarts"] += 1
             return 137, "", ""
         if rest[:2] == ["delete", "pod"]:
             self.kills += 1
@@ -712,6 +877,7 @@ def test_chaos_verifies_each_kill_by_cluster_state(
     assert [x["verified"] for x in lines] == [True, True, True]
     assert all(x["pod"].startswith("lockkeeper-worker-") and x["node"] == "node-0" for x in lines)
     assert all(isinstance(x["t"], float) and "rc" in x for x in lines)
+    assert [x["exit_code"] for x in lines] == [137, None, 137]
     assert (stats.kills, stats.verified) == (3, 3)
 
 
@@ -730,6 +896,104 @@ def test_chaos_marks_a_kill_that_changed_nothing_unverified(
     lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
     assert [x["verified"] for x in lines] == [False, False]
     assert (stats.kills, stats.verified) == (2, 0)
+
+
+def test_a_sigkill_is_verified_by_container_id_while_restart_count_stays_flat(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    # In CrashLoopBackOff the kubelet raises restartCount only when it starts the new container.
+    cluster = Cluster()
+    cluster.crash_loop = True
+    cluster.complete_after_kills = 2
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx,
+        modes=["sigkill"],
+        interval=(0.0, 0.01),
+        seed=7,
+        max_s=30.0,
+        job_done=lambda: driver.job_finished(ctx, "loadgen-x"),
+    )
+    lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
+    assert [x["verified"] for x in lines] == [True, True]
+    assert [x["exit_code"] for x in lines] == [137, 137]
+    assert all(info["restarts"] == 0 for info in cluster.pods.values())
+    assert (stats.kills, stats.verified) == (2, 2)
+
+
+def test_a_sigkill_of_a_pod_with_no_running_container_id_is_unverified_and_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    for info in cluster.pods.values():
+        info["cid"] = None
+    cluster.complete_after_kills = 1
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx,
+        modes=["sigkill"],
+        interval=(0.0, 0.01),
+        seed=7,
+        max_s=30.0,
+        job_done=lambda: driver.job_finished(ctx, "loadgen-x"),
+    )
+    line = json.loads((tmp_path / "kills.jsonl").read_text().splitlines()[0])
+    assert line["verified"] is False
+    assert line["exit_code"] is None
+    assert (stats.kills, stats.verified) == (1, 0)
+    assert "no running container id" in (tmp_path / "steps.log").read_text().lower()
+
+
+def capped(root: Path) -> bool:
+    log = root / "steps.log"
+    return log.exists() and "kill cap" in log.read_text()
+
+
+def test_chaos_kills_each_pod_at_most_the_per_pod_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_kills_per_pod=2))
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx,
+        modes=["sigkill"],
+        interval=(0.0, 0.01),
+        seed=3,
+        max_s=30.0,
+        job_done=lambda: capped(tmp_path),
+    )
+    lines = [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
+    per_pod = {name: sum(x["pod"] == name for x in lines) for name in cluster.pods}
+    assert per_pod == {name: 2 for name in cluster.pods}
+    assert stats.kills == 6
+    assert "kill cap" in (tmp_path / "steps.log").read_text()
+
+
+def test_the_per_pod_cap_applies_in_force_delete_mode_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_kills_per_pod=1))
+    cluster = Cluster()
+    cluster.delete_effective = False  # the pods keep their names, so the cap binds
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = driver.chaos(
+        ctx,
+        modes=["force-delete"],
+        interval=(0.0, 0.01),
+        seed=3,
+        max_s=30.0,
+        job_done=lambda: capped(tmp_path),
+    )
+    assert stats.kills == 3
 
 
 def test_a_chaos_phase_with_no_verified_kill_fails(
@@ -782,6 +1046,78 @@ def test_a_malformed_record_line_is_counted_and_fails_the_load(
     assert code == 1
     assert len((tmp_path / "records.jsonl").read_text().splitlines()) == 1
     assert json.loads((tmp_path / "client_errors.json").read_text())["bad_records"] == 1
+
+
+def test_set_hooks_sets_the_crash_budget_and_clear_hooks_removes_every_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    args = ["set-hooks", "--p", "0.02", "--points", "after_dispatch", "--max", "4"]
+    assert driver.main([*args, "--out", str(tmp_path)]) == 0
+    (setting,) = [c for c in cluster.calls if "set" in c and "env" in c]
+    assert "LOCKKEEPER_TEST_KILL_MAX=4" in setting
+    assert "LOCKKEEPER_TEST_KILL_STATE=/var/lib/lockkeeper-test/kills" in setting
+    assert "LOCKKEEPER_TEST_KILL_P=0.02" in setting
+    assert driver.main(["clear-hooks", "--out", str(tmp_path)]) == 0
+    clearing = [c for c in cluster.calls if "set" in c and "env" in c][-1]
+    assert "LOCKKEEPER_TEST_KILL_MAX-" in clearing
+    assert "LOCKKEEPER_TEST_KILL_STATE-" in clearing
+
+
+def test_a_kill_phase_with_too_few_interrupted_dispatches_fails_in_outcome_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_min_interrupted=10))
+    cluster = Cluster()
+    cluster.interrupted = 7
+    install(monkeypatch, cluster)
+    out = driver.phase(
+        driver.Ctx(tmp_path), "e1hook", clients=2, tasks=2, deadline_s=60, evidence=True
+    )
+    saved = json.loads((tmp_path / "e1hook" / "outcome.json").read_text())
+    assert out.code == 1
+    assert saved["code"] == 1
+    assert any("7 interrupted dispatches is not evidence" in n for n in saved["notes"])
+
+
+def test_outcome_json_and_experiment_json_agree_for_a_kill_phase(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_min_interrupted=10))
+    cluster = Cluster()
+    cluster.interrupted = 7
+    install(monkeypatch, cluster)
+    code = driver.experiment(
+        driver.Ctx(tmp_path), "e1", target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    assert code != 0
+    experiment = json.loads((tmp_path / "experiment.json").read_text())
+    for name, status in experiment["phases"].items():
+        outcome = json.loads((tmp_path / name / "outcome.json").read_text())
+        assert (outcome["code"] == 0) == (status == "ok"), name
+
+
+def test_params_hold_the_rehearsal_values_and_fit_the_mock() -> None:
+    p = driver.Params()
+    assert p.e1_clients == 32
+    assert p.e1_tasks == 600
+    assert p.e1_kills_per_pod == 4
+    assert p.e1_hook_p == 0.02
+    assert p.e1_hook_max_per_pod == 4
+    assert p.nodes_ready_s == 180.0
+    assert p.e1_interval == (15.0, 30.0)
+    assert p.e1_clients <= 64  # the config scripts load01..load64
+    e3 = sum(max(p.e3_tasks_per_client * n, p.e3_min_tasks) for n in p.e3_levels) * len(
+        p.e3_workers
+    )
+    total = p.smoke_tasks + 3 * p.e1_tasks + p.e2_tasks + e3
+    assert total == 3820
+    assert total <= p.mock_issues
 
 
 # The guard: one scanner, run over the driver's own sources and over deliberate violations.

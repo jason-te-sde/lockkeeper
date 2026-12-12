@@ -84,12 +84,31 @@ def pod_requests(spec: Mapping[str, Any]) -> Resources:
     return total
 
 
+def node_ready(node: Mapping[str, Any]) -> bool:
+    """Say whether the node reports condition Ready=True."""
+    conditions = node.get("status", {}).get("conditions", [])
+    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
+
+
+def exclusion_reason(node: Mapping[str, Any]) -> str | None:
+    """Say why a node takes none of our pods (cordoned, or the taints that block), else None."""
+    spec = node.get("spec", {})
+    reasons = []
+    if spec.get("unschedulable"):
+        reasons.append("cordoned")
+    blocking = [
+        f"{t.get('key')}:{t.get('effect')}"
+        for t in spec.get("taints", [])
+        if t.get("effect") in ("NoSchedule", "NoExecute")
+    ]
+    if blocking:
+        reasons.append("tainted " + ", ".join(blocking))
+    return "; ".join(reasons) or None
+
+
 def schedulable(node: Mapping[str, Any]) -> bool:
     """A node takes our pods unless it is cordoned or carries a taint they do not tolerate."""
-    spec = node.get("spec", {})
-    if spec.get("unschedulable"):
-        return False
-    return not any(t.get("effect") in ("NoSchedule", "NoExecute") for t in spec.get("taints", []))
+    return exclusion_reason(node) is None
 
 
 def place(

@@ -91,6 +91,8 @@ spec:
             - name: config
               mountPath: /etc/lockkeeper
               readOnly: true
+            - name: crash-test-state
+              mountPath: /var/lib/lockkeeper-test
           resources:
             requests:
               cpu: 500m
@@ -102,3 +104,7 @@ spec:
         - name: config
           configMap:
             name: lockkeeper-config
+        # Keeps the crash-test hook's kill count across container restarts of one pod, so the
+        # hook can cap crashes per pod. It stays empty unless the hook is switched on.
+        - name: crash-test-state
+          emptyDir: {}

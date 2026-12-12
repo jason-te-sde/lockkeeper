@@ -234,19 +234,43 @@ def test_the_run_stops_at_the_total_deadline(live_factory: Callable[..., Live]) 
     assert [r["error"] for r in records] == ["deadline", "deadline"]
     assert all(r["task_id"] is not None for r in records)
     assert summary["errors"] == 2
+    assert summary["requested"] == 2
+    assert summary["tasks"] == 2
     assert summary["by_lifecycle"].get("notified", 0) == 0
 
 
-def test_a_submit_error_is_recorded_and_not_retried(live_factory: Callable[..., Live]) -> None:
+def test_a_submit_error_is_recorded_and_not_retried(
+    live_factory: Callable[..., Live], monkeypatch: pytest.MonkeyPatch
+) -> None:
     live = live_factory()
-    spec = spec_for(live, tasks=4)
-    live.stop()
-    records, summary = run(spec)
+    real = httpx.AsyncClient.post
+    submits: list[str] = []
+
+    async def post(self: httpx.AsyncClient, url: Any, **kw: Any) -> httpx.Response:
+        if str(url).endswith("/api/tasks"):
+            submits.append(str(url))
+            raise httpx.ConnectError("refused")
+        return await real(self, url, **kw)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    records, summary = run(spec_for(live, tasks=4))
+    assert len(submits) == 4
     assert len(records) == 4
     assert summary["submit_errors"] == 4
-    assert all(r["task_id"] is None and r["error"] for r in records)
-    assert all(r["t_proposal"] is None and r["decision"] == "none" for r in records)
+    assert [r["error"] for r in records] == ["submit_unreachable"] * 4
+    assert all(r["task_id"] is None and r["t_proposal"] is None for r in records)
+    assert all(r["decision"] == "none" for r in records)
     assert summary["ttp_s"]["n"] == 0
+
+
+def test_an_unreachable_api_is_a_sign_in_error(live_factory: Callable[..., Live]) -> None:
+    live = live_factory()
+    spec = spec_for(live, tasks=3)
+    live.stop()
+    records, summary = run(spec)
+    assert [r["error"] for r in records] == ["signin_unreachable"] * 3
+    assert summary["submit_errors"] == 0
+    assert summary["errors"] == 3
 
 
 def test_a_decision_the_api_refuses_is_recorded_and_not_retried(
@@ -333,3 +357,93 @@ def test_the_cli_prints_records_then_the_summary(
     assert json.loads(lines[0][7:]) == {"tag": "z-1"}
     assert lines[-1].startswith("SUMMARY ")
     assert json.loads(lines[-1][8:]) == {"run": "z"}
+
+
+def patch_post(
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    handler: Callable[[Callable[..., Any], httpx.AsyncClient, Any, Any], Any],
+) -> None:
+    real = httpx.AsyncClient.post
+
+    async def post(self: httpx.AsyncClient, url: Any, **kw: Any) -> httpx.Response:
+        if str(url).endswith(suffix):
+            return await handler(real, self, url, kw)  # type: ignore[no-any-return]
+        return await real(self, url, **kw)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+
+def test_sign_in_is_not_part_of_time_to_proposal(
+    live_factory: Callable[..., Live], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = live_factory()
+
+    async def slow(real: Any, client: Any, url: Any, kw: Any) -> httpx.Response:
+        await asyncio.sleep(0.4)
+        return await real(client, url, **kw)  # type: ignore[no-any-return]
+
+    patch_post(monkeypatch, "/api/session", slow)
+    records, summary = run(spec_for(live, tasks=1, clients=1, reject_ratio=0.0))
+    (record,) = records
+    assert record["error"] is None
+    assert record["t_proposal"] - record["t_submit"] < 0.4
+    assert summary["ttp_s"]["max"] < 0.4
+
+
+def test_a_failed_sign_in_is_an_error_but_not_a_submit_error(
+    live_factory: Callable[..., Live],
+) -> None:
+    live = live_factory()
+    records, summary = run(spec_for(live, tasks=2, users=["mallory"]))
+    assert [r["error"] for r in records] == ["signin_http_403"] * 2
+    assert all(r["t_submit"] is None and r["task_id"] is None for r in records)
+    assert summary["submit_errors"] == 0
+    assert summary["errors"] == 2
+
+
+def test_an_unexpected_exception_is_recorded_and_the_worker_goes_on(
+    live_factory: Callable[..., Live], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = live_factory()
+
+    async def malformed(real: Any, client: Any, url: Any, kw: Any) -> httpx.Response:
+        return httpx.Response(200, json={"unexpected": 1})
+
+    patch_post(monkeypatch, "/api/tasks", malformed)
+    records, summary = run(spec_for(live, tasks=3, clients=1))
+    assert [r["error"] for r in records] == ["client_error:KeyError"] * 3
+    assert summary["errors"] == 3
+    assert summary["submit_errors"] == 0
+
+
+def test_the_proposal_is_stamped_before_the_approver_delay(
+    live_factory: Callable[..., Live],
+) -> None:
+    live = live_factory()
+    spec = spec_for(live, tasks=1, clients=1, approve_delay_s=(0.3, 0.3))
+    (record,), _summary = run(spec)
+    assert record["t_decided"] - record["t_proposal"] >= 0.3
+
+
+def test_a_decision_whose_reply_was_lost_counts_as_posted(
+    live_factory: Callable[..., Live], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = live_factory()
+    calls = [0]
+
+    async def lose_reply(real: Any, client: Any, url: Any, kw: Any) -> httpx.Response:
+        calls[0] += 1
+        response = await real(client, url, **kw)
+        if calls[0] == 1:
+            return httpx.Response(500)
+        return response  # type: ignore[no-any-return]
+
+    patch_post(monkeypatch, "/decision", lose_reply)
+    records, _summary = run(spec_for(live, tasks=1, clients=1, reject_ratio=0.0))
+    (record,) = records
+    assert calls[0] == 2
+    assert record["error"] is None
+    assert record["decision_retries"] == 1
+    assert record["t_decided"] is not None
+    assert record["lifecycle"] == "notified"

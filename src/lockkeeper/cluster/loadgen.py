@@ -3,6 +3,10 @@
 Each record is one task's story with wall-clock times; the summary carries the time-to-proposal
 quantiles. The records are also the audit's expectations (see `lockkeeper.cluster.audit`).
 
+Summary counts: `requested` is the `--tasks` value; `tasks` is the number of tasks that got a
+record. They differ when the total deadline ends the run before every task was started.
+Sign-in happens before `t_submit` is stamped, so time to proposal never includes it.
+
 How the audit reads a record: a record with a `task_id` and no `error` is expected to have
 reached a terminal lifecycle with its `decision` applied. A record with a `task_id` and a
 `decision_http_*` or `decision_unreachable` error never had its decision accepted, so the task
@@ -77,6 +81,10 @@ class _Run:
     finished: set[str] = field(default_factory=set)
 
 
+def _user(spec: LoadSpec, client: int) -> str:
+    return spec.users[client % len(spec.users)]
+
+
 def plan_task(spec: LoadSpec, index: int) -> tuple[str, str, float]:
     """Return task `index`'s kind, verdict and approve delay.
 
@@ -130,13 +138,12 @@ def parse_delay(text: str) -> tuple[float, float]:
     return pair
 
 
-def _blank(spec: LoadSpec, index: int, client: int) -> Record:
-    kind = plan_task(spec, index)[0]
+def _blank(spec: LoadSpec, index: int, client: int, kind: str) -> Record:
     return {
         "tag": f"{spec.run}-{index}",
         "task_id": None,
         "client": client,
-        "user": spec.users[client % len(spec.users)],
+        "user": _user(spec, client),
         "kind": kind,
         "key": f"LOAD-{index}",
         "decision": "none",
@@ -153,8 +160,7 @@ def _blank(spec: LoadSpec, index: int, client: int) -> Record:
 class _Client:
     """One signed-in user: its own HTTP session and the steps of one task."""
 
-    def __init__(self, spec: LoadSpec, http: httpx.AsyncClient, user: str) -> None:
-        self._spec = spec
+    def __init__(self, http: httpx.AsyncClient, user: str) -> None:
         self._http = http
         self._user = user
         self._signed_in = False
@@ -167,13 +173,13 @@ class _Client:
                 "/api/session", json={"username": self._user}, timeout=REQUEST_TIMEOUT
             )
         except httpx.HTTPError as exc:
-            raise _StopError("submit_unreachable") from exc
+            raise _StopError("signin_unreachable") from exc
         if response.status_code != 200:
-            raise _StopError(f"submit_http_{response.status_code}")
+            raise _StopError(f"signin_http_{response.status_code}")
         self._signed_in = True
 
     async def submit(self, request: str) -> str:
-        await self.sign_in()
+        """POST the task once, never retried; the session must exist already."""
         try:
             response = await self._http.post(
                 "/api/tasks", json={"request": request}, timeout=REQUEST_TIMEOUT
@@ -249,14 +255,21 @@ class _Client:
             if status == 200:
                 return
             if 400 <= status < 500:
+                if retries and await self._already_decided(task_id, deadline):
+                    return
                 raise _StopError(f"decision_http_{status}")
             if time.monotonic() >= give_up:
                 if give_up >= deadline:
                     raise _StopError("task_deadline")
                 raise _StopError(f"decision_http_{status}" if status else "decision_unreachable")
+            await _pause(POLL_S, deadline)
             retries += 1
             record["decision_retries"] = retries
-            await _pause(POLL_S, deadline)
+
+    async def _already_decided(self, task_id: str, deadline: float) -> bool:
+        """After a 4xx on a retry: did an earlier attempt apply and only its reply get lost?"""
+        view = await self.view(task_id, deadline)
+        return view.get("lifecycle") != "awaiting_approval"
 
 
 async def _pause(seconds: float, deadline: float) -> None:
@@ -266,9 +279,15 @@ async def _pause(seconds: float, deadline: float) -> None:
 
 
 async def _drive(
-    client: _Client, record: Record, spec: LoadSpec, index: int, deadline: float
+    client: _Client,
+    record: Record,
+    spec: LoadSpec,
+    index: int,
+    plan: tuple[str, str, float],
+    deadline: float,
 ) -> None:
-    _kind, verdict, delay = plan_task(spec, index)
+    _kind, verdict, delay = plan
+    await client.sign_in()
     record["t_submit"] = time.time()
     record["task_id"] = task_id = await client.submit(
         load_request(spec.run, index, str(record["kind"]))
@@ -294,20 +313,23 @@ async def _drive(
 
 async def _worker(state: _Run, number: int, http: httpx.AsyncClient) -> None:
     spec = state.spec
-    client = _Client(spec, http, spec.users[number % len(spec.users)])
+    client = _Client(http, _user(spec, number))
     last = spec.first_index + spec.tasks
     while state.next_index < last:
         index = state.next_index
         state.next_index += 1
-        record = _blank(spec, index, number)
+        plan = plan_task(spec, index)
+        record = _blank(spec, index, number, plan[0])
         state.records.append(record)
         total_end = state.started + spec.total_deadline_s
         deadline = min(time.monotonic() + spec.task_deadline_s, total_end)
         try:
-            await _drive(client, record, spec, index, deadline)
+            await _drive(client, record, spec, index, plan, deadline)
         except _StopError as stop:
             late = stop.code == "task_deadline" and deadline >= total_end
             record["error"] = "deadline" if late else stop.code
+        except Exception as exc:
+            record["error"] = f"client_error:{type(exc).__name__}"
         state.finished.add(str(record["tag"]))
         state.emit(record)
 
@@ -322,6 +344,7 @@ def _summary(spec: LoadSpec, records: Sequence[Record], wall_s: float) -> dict[s
     terminal = sum(1 for r in records if r["lifecycle"] in TERMINAL_LIFECYCLES)
     return {
         "run": spec.run,
+        "requested": spec.tasks,
         "tasks": len(records),
         "by_lifecycle": dict(by_lifecycle),
         "submit_errors": sum(1 for r in records if str(r["error"]).startswith("submit_")),

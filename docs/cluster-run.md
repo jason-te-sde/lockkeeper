@@ -17,6 +17,7 @@ lockkeeper's guarantees (see the [README](../README.md) and the [threat model](t
 - The runner's queue and timers live in Postgres (`lockkeeper_runnable`). Any worker can claim any task; sluice's fenced lease decides which worker may act.
 - A worker that finishes nothing for a task (it crashed) leaves its claim to expire after 60 s and its lease after 30 s; then another worker takes the task.
 - `lockkeeper mock-jira` (1 replica) is the Jira and the referee. It is never killed: its state is in memory.
+- The driver deploys in two stages: first the in-cluster infrastructure (Postgres, PgBouncer and the mock on kind; only the mock on DOKS), waiting for each to roll out, then the API and worker. Deployed together, the API and worker start before the database, exit and enter CrashLoopBackOff, and that back-off then lengthens every restart in E1.
 - The scripted model `LoadModel` (`--scripted-load`) answers every request without inference: read the task's issue, propose one write, report.
 
 ## Environment
@@ -61,18 +62,20 @@ Parameters marked † are set by the rehearsal and frozen in the commit that pre
 
 ### E0: fit and smoke
 
-- `driver fit` reads each node's allocatable CPU and memory and the requests already placed on it. It places every pod first-fit, adding a surge pod per Deployment plus the load and audit Jobs, and fails if anything does not fit.
+- `driver fit` first waits up to 180 s for every node to report Ready. It then reads each node's allocatable CPU and memory and the requests already placed on it. It places every pod first-fit, adding a surge pod per Deployment plus the load and audit Jobs, and fails if anything does not fit. `fit.json` names every node it left out and why: cordoned, a taint, or not Ready.
 - The smoke run is 20 tasks with 4 clients, then the audit. It must pass before any experiment.
 
 ### E1: worker kills
 
-The load runs at 32 clients and 600 tasks †. The driver kills a random Ready worker every 15–30 s † until the load Job ends, at most 4 times † per pod, because each in-place crash lengthens that pod's CrashLoopBackOff delay. A SIGKILL counts as verified when the pod shows the killed container as terminated (or a different container running); the restart count alone is no proof, since the kubelet raises it only after the back-off. It uses three methods, each in its own phase:
+The load runs at 32 clients and 600 tasks †. The driver kills a random Ready worker every 15–30 s † until the load Job ends, at most 4 times † per pod, because each in-place crash lengthens that pod's CrashLoopBackOff delay. It uses three methods, each in its own phase:
 
 1. `sigkill`: `kill -9 -1` inside the worker container. tini is PID 1, so the lockkeeper process and its tool servers die at once and the container restarts.
 2. `force-delete`: `kubectl delete pod --grace-period=0 --force`. The pod object goes at once and a new pod starts, possibly while the old process is still running. This is what fencing is for.
 3. `hook`: no kills from outside. Workers run with `LOCKKEEPER_TEST_KILL_P=0.02` † and at most 4 † crashes per pod (`LOCKKEEPER_TEST_KILL_MAX`, counted in an emptyDir file that survives container restarts) at `after_dispatch` (the dispatch is recorded but the write not yet sent) and `after_execute` (the write returned but its outcome is not yet recorded), and the process kills itself there. Kills 1 and 2 hit a write only by chance; this phase makes sure enough writes are interrupted.
 
-A kill counts only once the cluster shows it within 30 s: after `sigkill` the container's restart count has risen, and after `force-delete` the pod is gone or has a new UID. Restarts are reported as the change since the start of the phase, so restarts from the deploy itself are not counted as kills.
+A kill counts only once the cluster shows it within 30 s. After `sigkill`, the same pod (same UID) must report the container that was running at the kill, by its container ID, as terminated, or show a different container running; its exit code is recorded (137 for SIGKILL). The restart count is no proof: the kubelet raises it only when it starts the next container, after the back-off. After `force-delete` the pod is gone or has a new UID. Restarts are reported as the change since the start of the phase, so restarts from the deploy itself are not counted as kills.
+
+Why the caps per pod: a container that dies in place is restarted after a delay that doubles with each crash (10 s, 20 s, 40 s, 80 s, up to 300 s) and resets only after 10 minutes of clean running. Uncapped, the kills measure the back-off instead of lockkeeper: in the rehearsal, self-kills at a probability of 0.2 left all three workers in back-off, and the load reached its deadline with 187 of 400 tasks. Four crashes per pod keep the longest delay at 80 s. Each self-kill in the `hook` phase leaves the dispatch it hit open, so every one of them is at least one interrupted dispatch, and three workers allow twelve.
 
 Reported per phase:
 - kills made and verified;

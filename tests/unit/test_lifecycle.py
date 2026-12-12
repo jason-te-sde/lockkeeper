@@ -13,7 +13,6 @@ from sluice.core.state import TaskState
 from sluice.core.step import fold
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
-from sluice.store.memory import MemoryStore
 from sluice.tools import (
     OutcomeUnknown,
     ReconcileResult,
@@ -23,6 +22,7 @@ from sluice.tools import (
 )
 from sluice.worker.pump import Worker
 
+from direct_store import DirectWriteStore
 from lockkeeper.lifecycle import lifecycle
 
 TASK = "t-1"
@@ -93,7 +93,7 @@ def replies(*steps: str | ToolCall) -> list[ModelReply]:
 
 class Rig:
     def __init__(self, script: Sequence[str | ToolCall], *, unknown: bool = False) -> None:
-        self.store = MemoryStore()
+        self.store = DirectWriteStore()
         self.now = Now()
         poke = Poke()
         poke.unknown = unknown

@@ -28,7 +28,7 @@ build-backend = "hatchling.build"
 packages = ["src/lockkeeper"]
 
 [tool.uv.sources]
-sluice = { git = "https://github.com/jason-te-sde/sluice", tag = "v0.1.0" }
+sluice = { git = "https://github.com/jason-te-sde/sluice", tag = "v0.2.0" }
 
 [tool.ruff]
 target-version = "py312"

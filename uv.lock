@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -779,7 +779,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pyyaml" },
-    { name = "sluice", git = "https://github.com/jason-te-sde/sluice?tag=v0.1.0" },
+    { name = "sluice", git = "https://github.com/jason-te-sde/sluice?tag=v0.2.0" },
     { name = "starlette" },
     { name = "uvicorn" },
 ]
@@ -1415,8 +1415,8 @@ wheels = [
 
 [[package]]
 name = "sluice"
-version = "0.1.0"
-source = { git = "https://github.com/jason-te-sde/sluice?tag=v0.1.0#995a0461997964afa518f3eeb0ec5b11a701fd97" }
+version = "0.2.0"
+source = { git = "https://github.com/jason-te-sde/sluice?tag=v0.2.0#49c3066b759bea7eaa9619297d694002fbe0fd3a" }
 dependencies = [
     { name = "anthropic" },
     { name = "anyio" },

@@ -27,11 +27,14 @@ class RunQueueContract:
         assert queue.claim(1001, 5000, 10) == []
         assert queue.claim(6000, 5000, 10) == [Claim("t", 1, 0)]
 
-    def test_finish_without_a_wake_deletes_the_row(self, queue: RunQueue) -> None:
+    def test_finish_without_a_wake_parks_the_row(self, queue: RunQueue) -> None:
         queue.mark("t", 1000)
         (c,) = queue.claim(1000, 5000, 10)
         queue.finish(c, wake_at_ms=None, version=1, now_ms=1000)
         assert queue.due_at("t") is None
+        assert queue.claim(10**9, 5000, 10) == []
+        queue.mark("t", 2000)
+        assert queue.claim(2000, 5000, 10) == [Claim("t", 2, 0)]
 
     def test_finish_with_a_wake_sets_the_due_time(self, queue: RunQueue) -> None:
         queue.mark("t", 1000)
@@ -96,3 +99,46 @@ class RunQueueContract:
         assert queue.lost_marks() == [task_id]
         queue.mark(task_id, 3000)
         assert queue.lost_marks() == []
+
+    def test_a_late_finish_from_an_expired_claim_never_drops_a_fresh_mark(
+        self, queue: RunQueue
+    ) -> None:
+        queue.mark("t", 1000)
+        (a,) = queue.claim(1000, 100, 10)
+        (b,) = queue.claim(1200, 100, 10)
+        assert a.gen == b.gen == 1
+        queue.finish(b, wake_at_ms=None, version=1, now_ms=1250)
+        queue.mark("t", 1300)
+        queue.finish(a, wake_at_ms=None, version=1, now_ms=1400)
+        assert queue.claim(1400, 5000, 10) == [Claim("t", 2, 0)]
+
+    def test_a_late_fail_does_not_revive_a_parked_row(self, queue: RunQueue) -> None:
+        queue.mark("t", 1000)
+        (c,) = queue.claim(1000, 100, 10)
+        queue.finish(c, wake_at_ms=None, version=1, now_ms=1100)
+        queue.fail(c, retry_at_ms=1200, now_ms=1200)
+        assert queue.claim(10**9, 5000, 10) == []
+
+    def test_finish_never_moves_the_seen_version_backwards(
+        self, queue: RunQueue, store: EventStore
+    ) -> None:
+        task_id = create(store)
+        store.append_external(task_id, Cancelled("t1:c", 2, "stop"), expected_version=1)
+        queue.mark(task_id, 1000)
+        (c,) = queue.claim(1000, 100, 10)
+        queue.finish(c, wake_at_ms=None, version=2, now_ms=1000)
+        queue.mark(task_id, 1100)
+        (late,) = queue.claim(1100, 100, 10)
+        queue.finish(late, wake_at_ms=None, version=1, now_ms=1100)
+        assert queue.lost_marks() == []
+
+    def test_lost_marks_finds_a_parked_task_whose_log_grew(
+        self, queue: RunQueue, store: EventStore
+    ) -> None:
+        task_id = create(store)
+        queue.mark(task_id, 1000)
+        (c,) = queue.claim(1000, 100, 10)
+        queue.finish(c, wake_at_ms=None, version=1, now_ms=1000)
+        assert queue.lost_marks() == []
+        store.append_external(task_id, Cancelled("t1:c", 2, "stop"), expected_version=1)
+        assert queue.lost_marks() == [task_id]

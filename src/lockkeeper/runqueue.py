@@ -1,8 +1,9 @@
 """A durable queue of tasks that need a run, which any worker process can take tasks from.
 
 The queue only decides who tries: sluice's fenced lease stays the real mutual exclusion. A row
-exists while a task is owed a run. `gen` counts marks, so a worker can tell whether the task was
-marked again while it ran.
+exists for every task ever marked. `gen` counts marks and never restarts, so a worker can tell
+whether the task was marked again while it ran, even if its claim expired. A row with no due time
+is parked: the task is owed nothing until it is marked again.
 """
 
 from __future__ import annotations
@@ -16,8 +17,9 @@ from sluice.store.base import EventStore
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS lockkeeper_runnable (
-  task_id text PRIMARY KEY, due_at_ms bigint NOT NULL, gen bigint NOT NULL,
+  task_id text PRIMARY KEY, due_at_ms bigint, gen bigint NOT NULL,
   failures int NOT NULL DEFAULT 0);
+ALTER TABLE lockkeeper_runnable ALTER COLUMN due_at_ms DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS lockkeeper_runnable_due ON lockkeeper_runnable (due_at_ms);
 CREATE TABLE IF NOT EXISTS lockkeeper_seen (
   task_id text PRIMARY KEY, version bigint NOT NULL);
@@ -47,13 +49,16 @@ class RunQueue(Protocol):
     def finish(self, claim: Claim, *, wake_at_ms: int | None, version: int, now_ms: int) -> None:
         """Record the version the run ended at, then settle the row.
 
-        Unmarked since the claim: delete the row, or schedule it at `wake_at_ms`. Marked
-        meanwhile: due now. Failures reset either way.
+        Unmarked since the claim: park the row, or schedule it at `wake_at_ms`. Marked
+        meanwhile: due now. Failures reset either way. The seen version never moves backwards.
         """
         ...
 
     def fail(self, claim: Claim, *, retry_at_ms: int, now_ms: int) -> None:
-        """Count a failed run and retry at `retry_at_ms` (now if marked meanwhile)."""
+        """Count a failed run and retry at `retry_at_ms` (now if marked meanwhile).
+
+        A parked row is left alone: a late failure must not revive it.
+        """
         ...
 
     def lost_marks(self) -> list[str]:
@@ -61,13 +66,13 @@ class RunQueue(Protocol):
         ...
 
     def due_at(self, task_id: str) -> int | None:
-        """Return the task's due time, or None when it has no row."""
+        """Return the task's due time, or None when it has no row or is parked."""
         ...
 
 
 @dataclass
 class _Row:
-    due_at_ms: int
+    due_at_ms: int | None
     gen: int
     failures: int = 0
 
@@ -96,8 +101,12 @@ class MemoryRunQueue:
         """Take up to `limit` due tasks, earliest first, and hold each for `hold_ms`."""
         with self._lock:
             due = sorted(
-                (item for item in self._rows.items() if item[1].due_at_ms <= now_ms),
-                key=lambda item: (item[1].due_at_ms, item[0]),
+                (
+                    item
+                    for item in self._rows.items()
+                    if item[1].due_at_ms is not None and item[1].due_at_ms <= now_ms
+                ),
+                key=lambda item: (item[1].due_at_ms or 0, item[0]),
             )[: max(limit, 0)]
             for _, row in due:
                 row.due_at_ms = now_ms + hold_ms
@@ -106,15 +115,12 @@ class MemoryRunQueue:
     def finish(self, claim: Claim, *, wake_at_ms: int | None, version: int, now_ms: int) -> None:
         """Record the version the run ended at, then settle the row."""
         with self._lock:
-            self._seen[claim.task_id] = version
+            self._seen[claim.task_id] = max(version, self._seen.get(claim.task_id, version))
             row = self._rows.get(claim.task_id)
             if row is None:
                 return
             if row.gen != claim.gen:
                 row.due_at_ms = now_ms
-            elif wake_at_ms is None:
-                del self._rows[claim.task_id]
-                return
             else:
                 row.due_at_ms = wake_at_ms
             row.failures = 0
@@ -123,7 +129,7 @@ class MemoryRunQueue:
         """Count a failed run and retry at `retry_at_ms` (now if marked meanwhile)."""
         with self._lock:
             row = self._rows.get(claim.task_id)
-            if row is None:
+            if row is None or row.due_at_ms is None:
                 return
             row.failures += 1
             row.due_at_ms = retry_at_ms if row.gen == claim.gen else now_ms
@@ -131,7 +137,7 @@ class MemoryRunQueue:
     def lost_marks(self) -> list[str]:
         """Return tasks with no row whose log grew since their last finish, or never finished."""
         with self._lock:
-            rows = set(self._rows)
+            rows = {task_id for task_id, row in self._rows.items() if row.due_at_ms is not None}
             seen = dict(self._seen)
         return [
             task_id
@@ -140,7 +146,7 @@ class MemoryRunQueue:
         ]
 
     def due_at(self, task_id: str) -> int | None:
-        """Return the task's due time, or None when it has no row."""
+        """Return the task's due time, or None when it has no row or is parked."""
         with self._lock:
             row = self._rows.get(task_id)
             return None if row is None else row.due_at_ms
@@ -192,20 +198,14 @@ class PostgresRunQueue:
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
                 "INSERT INTO lockkeeper_seen (task_id, version) VALUES (%s, %s) "
-                "ON CONFLICT (task_id) DO UPDATE SET version = EXCLUDED.version",
+                "ON CONFLICT (task_id) DO UPDATE SET "
+                "version = GREATEST(lockkeeper_seen.version, EXCLUDED.version)",
                 (claim.task_id, version),
             )
-            if wake_at_ms is None:
-                deleted = conn.execute(
-                    "DELETE FROM lockkeeper_runnable WHERE task_id = %s AND gen = %s",
-                    (claim.task_id, claim.gen),
-                ).rowcount
-                if deleted:
-                    return
             conn.execute(
                 "UPDATE lockkeeper_runnable SET failures = 0, "
-                "due_at_ms = CASE WHEN gen = %s THEN %s ELSE %s END WHERE task_id = %s",
-                (claim.gen, now_ms if wake_at_ms is None else wake_at_ms, now_ms, claim.task_id),
+                "due_at_ms = CASE WHEN gen = %s THEN %s::bigint ELSE %s END WHERE task_id = %s",
+                (claim.gen, wake_at_ms, now_ms, claim.task_id),
             )
 
     def fail(self, claim: Claim, *, retry_at_ms: int, now_ms: int) -> None:
@@ -213,7 +213,8 @@ class PostgresRunQueue:
         with psycopg.connect(self._dsn) as conn:
             conn.execute(
                 "UPDATE lockkeeper_runnable SET failures = failures + 1, "
-                "due_at_ms = CASE WHEN gen = %s THEN %s ELSE %s END WHERE task_id = %s",
+                "due_at_ms = CASE WHEN gen = %s THEN %s ELSE %s END "
+                "WHERE task_id = %s AND due_at_ms IS NOT NULL",
                 (claim.gen, retry_at_ms, now_ms, claim.task_id),
             )
 
@@ -225,13 +226,14 @@ class PostgresRunQueue:
                 "(SELECT task_id, count(*) AS n FROM sluice_events GROUP BY task_id) e "
                 "LEFT JOIN lockkeeper_seen s ON s.task_id = e.task_id "
                 "WHERE s.version IS DISTINCT FROM e.n "
-                "AND NOT EXISTS (SELECT 1 FROM lockkeeper_runnable r WHERE r.task_id = e.task_id) "
+                "AND NOT EXISTS (SELECT 1 FROM lockkeeper_runnable r "
+                "WHERE r.task_id = e.task_id AND r.due_at_ms IS NOT NULL) "
                 "ORDER BY e.task_id"
             ).fetchall()
         return [r[0] for r in rows]
 
     def due_at(self, task_id: str) -> int | None:
-        """Return the task's due time, or None when it has no row."""
+        """Return the task's due time, or None when it has no row or is parked."""
         with psycopg.connect(self._dsn) as conn:
             row = conn.execute(
                 "SELECT due_at_ms FROM lockkeeper_runnable WHERE task_id = %s", (task_id,)

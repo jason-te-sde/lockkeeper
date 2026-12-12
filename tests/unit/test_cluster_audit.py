@@ -6,15 +6,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sluice.core.model import Decision
 from test_runner import Rig
 
 from conftest import BASE_FIXTURE, Clock
 from lockkeeper import cli
-from lockkeeper.agent.load import LoadModel, load_request
-from lockkeeper.cluster.audit import Expectation, audit_run
-from lockkeeper.config import LockkeeperConfig, ProjectConfig
+from lockkeeper.agent.load import LOAD_REQUEST, LoadModel, load_request
+from lockkeeper.cluster.audit import Expectation, _wrong_outcomes, audit_run, read_expectations
+from lockkeeper.config import ConfigError, LockkeeperConfig, ProjectConfig
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.model import JSON
 from lockkeeper.mockjira.core import MockJira
@@ -50,7 +51,14 @@ def rig(
 
 
 def submit(rig: Rig, index: int, kind: str, decision: str) -> Expectation:
-    task_id = rig.lk.submit("dana", load_request(RUN, index, kind))
+    return submit_request(rig, load_request(RUN, index, kind), decision)
+
+
+def submit_request(rig: Rig, request: str, decision: str) -> Expectation:
+    match = LOAD_REQUEST.match(request)
+    assert match is not None
+    tag, kind, key = match.group("tag", "kind", "key")
+    task_id = rig.lk.submit("dana", request)
     rig.runner.drain()
     if decision != "none":
         view = rig.lk.view(task_id, "dana")
@@ -58,7 +66,7 @@ def submit(rig: Rig, index: int, kind: str, decision: str) -> Expectation:
         rig.lk.decide(task_id, "dana", view.plan_hash or "", verdict)
         rig.runner.enqueue(task_id)
         rig.runner.drain()
-    return Expectation(task_id, f"{RUN}-{index}", kind, f"LOAD-{index}", decision)  # type: ignore[arg-type]
+    return Expectation(task_id, tag, kind, key, decision)  # type: ignore[arg-type]
 
 
 def clean_run(rig: Rig) -> list[Expectation]:
@@ -235,3 +243,81 @@ def test_the_read_only_service_audits_an_empty_postgres_deployment(dsn: str) -> 
     result = audit_run(MockJira(lambda: 0), service, [])
     assert result["tasks"] == 0
     assert result["pass"] is True
+
+
+def test_a_task_outside_expected_keeps_its_authorized_write_out_of_the_counts(
+    rig: Rig, load_mock: MockJira
+) -> None:
+    expected = clean_run(rig)
+    result = audit_run(load_mock, rig.lk, expected[:2])
+    assert result["authorized_writes"] == 3
+    assert result["duplicate_writes"] == 0
+    assert result["unauthorized_writes"] == 0
+    assert result["tasks"] == 2
+    assert result["pass"] is True
+
+
+def test_tags_that_share_a_prefix_are_each_counted_once(rig: Rig, load_mock: MockJira) -> None:
+    expected = [
+        submit_request(rig, "load r-1 comment LOAD-5", "approve"),
+        submit_request(rig, "load r-10 comment LOAD-5", "approve"),
+    ]
+    result = audit_run(load_mock, rig.lk, expected)
+    assert result["wrong_outcomes"] == []
+    assert result["pass"] is True
+
+
+def test_an_approved_task_in_needs_attention_is_a_wrong_outcome(
+    rig: Rig, load_mock: MockJira
+) -> None:
+    expected = clean_run(rig)
+    item = expected[0]
+    lifecycles = {e.task_id: "notified" for e in expected}
+    lifecycles[item.task_id] = "needs_attention"
+    wrong = _wrong_outcomes(load_mock, expected, lifecycles)
+    assert wrong == [{"task_id": item.task_id, "tag": item.tag, "decision": "approve", "found": 1}]
+
+
+def write_expect(tmp_path: Path, lines: list[str]) -> Path:
+    path = tmp_path / "expect.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"task_id":"t","tag":"r-1","kind":"delete","key":"LOAD-1","decision":"approve"}',
+        '{"task_id":"t","tag":"r-1","kind":"create","key":"LOAD-1","decision":"maybe"}',
+        '{"task_id":"t"}',
+        "not json",
+    ],
+)
+def test_a_malformed_expectation_is_rejected(tmp_path: Path, line: str) -> None:
+    with pytest.raises(ConfigError):
+        read_expectations(write_expect(tmp_path, [line]))
+
+
+def test_an_empty_expectation_file_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="no expectations"):
+        read_expectations(write_expect(tmp_path, []))
+
+
+def test_an_unreadable_dump_exits_two_not_one(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import lockkeeper.cluster.audit as module
+
+    expected = clean_run(rig)
+    lines = [json.dumps(dataclasses.asdict(e)) for e in expected]
+    out = tmp_path / "out.json"
+    monkeypatch.setenv("LOCKKEEPER_DSN", "postgresql://unused")
+    monkeypatch.setenv("LOCKKEEPER_BINDING_KEY", "ab" * 16)
+    monkeypatch.setattr(module, "read_only_service", lambda *a, **k: rig.lk)
+    page = httpx.Response(200, text="not json", request=httpx.Request("GET", "http://mock"))
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: page)
+    argv = ["cluster-audit", "--config", "x.toml", "--mock-url", "http://mock"]
+    code = cli.main([*argv, "--expect", str(write_expect(tmp_path, lines)), "--out", str(out)])
+    assert code == 2
+    assert not out.exists()
+    assert capsys.readouterr().err.startswith("lockkeeper: ")

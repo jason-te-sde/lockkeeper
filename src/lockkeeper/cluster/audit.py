@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+import psycopg
 from sluice.approvals.records import ApprovalRegistry
 from sluice.core.config import KernelConfig
 from sluice.core.events import (
@@ -43,6 +44,8 @@ TERMINAL_LIFECYCLES = frozenset(
     {"notified", "feedback_collected", "cancelled", "answered", "needs_attention", "rejected"}
 )
 EXAMPLES = 5
+KINDS = ("create", "comment", "update")
+DECISIONS = ("approve", "reject", "none")
 FETCH_TIMEOUT_S = 30.0
 OUTCOME_EVENTS = (ActionCommitted, ActionRejected, ActionStale, ActionOutcomeUnknown)
 
@@ -88,8 +91,8 @@ def _found(mock: MockJira, item: Expectation) -> int:
 
 def _wrong_outcomes(
     mock: MockJira, expected: Sequence[Expectation], lifecycles: dict[str, str]
-) -> list[dict[str, JSON]]:
-    wrong: list[dict[str, JSON]] = []
+) -> list[JSON]:
+    wrong: list[JSON] = []
     for item in expected:
         found = _found(mock, item)
         approved = item.decision == "approve"
@@ -114,11 +117,7 @@ def _crash(service: Lockkeeper, task_ids: Sequence[str]) -> dict[str, JSON]:
     for task_id in task_ids:
         open_dispatch: dict[str, int] = {}
         dispatched: set[str] = set()
-        try:
-            stored = service._store.read(task_id)
-        except Exception:
-            continue
-        for entry in stored:
+        for entry in service._store.read(task_id):
             event = entry.event
             max_epoch = max(max_epoch, entry.epoch)
             if isinstance(event, ActionDispatched):
@@ -157,20 +156,20 @@ def audit_run(
     """
     writes = classify_writes(mock, service, service._store.task_ids())
     lifecycles = {item.task_id: _lifecycle(service, item.task_id) for item in expected}
-    lost = [t for t, name in lifecycles.items() if name not in TERMINAL_LIFECYCLES]
+    lost: list[JSON] = [t for t, name in lifecycles.items() if name not in TERMINAL_LIFECYCLES]
     wrong = _wrong_outcomes(mock, expected, lifecycles)
     counts = Counter(lifecycles.values())
     return {
         "tasks": len(expected),
         "terminal": len(expected) - len(lost),
-        "lost": list(lost),
+        "lost": lost,
         "lifecycles": dict(counts),
         "authorized_writes": writes.authorized,
         "duplicate_writes": len(writes.duplicates),
         "unauthorized_writes": len(writes.unauthorized),
         "duplicate_examples": [_example(w) for w in writes.duplicates[:EXAMPLES]],
         "unauthorized_examples": [_example(w) for w in writes.unauthorized[:EXAMPLES]],
-        "wrong_outcomes": list(wrong),
+        "wrong_outcomes": wrong,
         "crash": _crash(service, [item.task_id for item in expected]),
         "pass": not lost and not writes.duplicates and not writes.unauthorized and not wrong,
     }
@@ -205,7 +204,10 @@ def fetch_mock(url: str) -> MockJira:
     """Restore the mock's state from its `/_mock/dump` endpoint."""
     response = httpx.get(f"{url.rstrip('/')}/_mock/dump", timeout=FETCH_TIMEOUT_S)
     response.raise_for_status()
-    return MockJira.restore(response.json(), lambda: time.time_ns() // 1_000_000)
+    dump = response.json()
+    if not isinstance(dump, dict):
+        raise ValueError("the mock's dump is not a JSON object")
+    return MockJira.restore(dump, lambda: time.time_ns() // 1_000_000)
 
 
 def read_expectations(path: Path) -> list[Expectation]:
@@ -216,11 +218,18 @@ def read_expectations(path: Path) -> list[Expectation]:
             continue
         try:
             raw = json.loads(line)
-            found.append(
-                Expectation(raw["task_id"], raw["tag"], raw["kind"], raw["key"], raw["decision"])
-            )
+            kind, decision = raw["kind"], raw["decision"]
+            if kind not in KINDS:
+                raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
+            if decision not in DECISIONS:
+                raise ValueError(
+                    f"decision must be one of {', '.join(DECISIONS)}, got {decision!r}"
+                )
+            found.append(Expectation(raw["task_id"], raw["tag"], kind, raw["key"], decision))
         except (ValueError, KeyError, TypeError) as exc:
             raise ConfigError(f"{path}:{number}: not an expectation ({exc!r})") from None
+    if not found:
+        raise ConfigError(f"{path}: no expectations; a run with no tasks cannot pass")
     return found
 
 
@@ -235,7 +244,16 @@ def run_command(config: Path, mock_url: str, expect: Path, out: Path) -> int:
         service = read_only_service(config, dsn, key, mock_url)
         mock = fetch_mock(mock_url)
         result = audit_run(mock, service, expected)
-    except (ConfigError, OSError, httpx.HTTPError) as exc:
+    except (
+        ConfigError,
+        OSError,
+        httpx.HTTPError,
+        psycopg.Error,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        # An infrastructure fault is not an audit result: exit 2, never 1.
         sys.stderr.write(f"lockkeeper: {exc}\n")
         return 2
     text = json.dumps(result, indent=2, sort_keys=True) + "\n"

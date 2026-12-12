@@ -4,6 +4,7 @@
 
 First release (L1), not yet tagged.
 
+- Runtime moved to sluice v0.2.0. The kernel now refuses worker-only events appended from outside, ends a run on a squatted event id, and checks the approval request and single use. The safety gate shows each case at both layers, and lockkeeper keeps its own checks as defence in depth.
 - Jira gateway: allowlisted projects, restricted projects and labels that are never read or written, a JQL scope clause that model-written JQL cannot escape, wrapped untrusted text, and a client that only calls the configured base URL and refuses redirects.
 - Six write tools (`create_issue`, `update_fields`, `add_comment`, `transition_issue`, `assign_issue`, `link_issues`), each with idempotency markers and a pre-write version check, and reconcile for unknown outcomes.
 - Approval flow on sluice: a field-by-field diff card, self and lead policies, edits re-validated, and an execution-time check of the approver, the card and the request.

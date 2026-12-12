@@ -623,7 +623,7 @@ def test_a_poisoned_task_does_not_break_me_or_the_lists(make_env: Callable[..., 
         f"{apr}:approve", rig.clock(), state.plan_hash or "", request.effect_id,
         Decision.APPROVE, apr, "dana", "soon",  # type: ignore[arg-type]
     )  # fmt: skip
-    rig.store.append_external(bad, poison, expected_version=state.version)
+    rig.store.inject(bad, poison, expected_version=state.version)
     me = client.get("/api/me")
     assert me.status_code == 200
     assert me.json()["inbox_count"] == 1

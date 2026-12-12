@@ -12,9 +12,9 @@ from sluice.core.events import ApprovalDecided
 from sluice.core.model import Decision, TaskStatus, ToolCall
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
-from sluice.store.memory import MemoryStore
 
 from conftest import Clock
+from direct_store import DirectWriteStore
 from lockkeeper.config import LockkeeperConfig
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
@@ -58,7 +58,7 @@ class Rig:
     ) -> None:
         self.mock = mock
         self.clock = FakeClock(clock)
-        self.store = MemoryStore()
+        self.store = DirectWriteStore()
         self.meta = MemoryMeta()
         gateway = JiraGateway(make_client(mock), cfg, write_client=make_client(mock))
         self.lk = Lockkeeper(
@@ -395,7 +395,7 @@ def test_an_external_event_with_a_malformed_field_is_tampering_and_recovery_skip
     odd = ApprovalDecided(
         event_id, rig.clock.now_ms(), "decoy", "decoy", decision, approval_id, "dana", 0
     )
-    rig.store.append_external(task_id, odd, expected_version=state.version)
+    rig.store.inject(task_id, odd, expected_version=state.version)
     assert rig.lk.tampered(task_id)
     assert Runner(rig.lk, rig.store, rig.clock).recover() == 0
 

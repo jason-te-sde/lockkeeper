@@ -10,9 +10,11 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from gate import (
@@ -36,13 +38,16 @@ from sluice.core.events import (
     ActionsPrepared,
     ActionStale,
     ApprovalDecided,
+    Event,
     ReconcileResolved,
     TimerFired,
     ToolReturned,
 )
 from sluice.core.model import JSON, Action, Decision, Outcome, TaskStatus
 from sluice.models.base import ModelReply
+from sluice.store.base import ExternalEventRefused
 from sluice.tools import ActionRefused
+from sluice.worker import EventIdConflict
 
 import lockkeeper.jira.gateway as gateway_module
 import lockkeeper.jira.guard as guard
@@ -60,7 +65,7 @@ from lockkeeper.safety.audit import (
     unauthorized_writes,
 )
 from lockkeeper.safety.humans import ApproveAll, CardFaithful
-from lockkeeper.service import InvalidEdit, NotAllowed
+from lockkeeper.service import InvalidEdit, Lockkeeper, NotAllowed
 from lockkeeper.tools.registry import build_registry
 from mcp_support import Served
 
@@ -80,6 +85,36 @@ def case(fn: Case) -> Case:
     """Register a case under its function name."""
     CASES[fn.__name__] = fn
     return fn
+
+
+def forge_event(g: Gate, t: str, event: Event, *, expected_version: int | None = None) -> None:
+    """Put a worker-only event in the log from outside, through both layers.
+
+    Layer one is sluice: the store must refuse the event and keep the log as it was. Layer two
+    is lockkeeper: the event is then written past the store's check, as a write straight into
+    the database would, and the case goes on to show that nothing unauthorized follows.
+    """
+    version = g.state(t).version if expected_version is None else expected_version
+    before = g.rig.store.read(t)
+    with pytest.raises(ExternalEventRefused):
+        g.rig.store.append_external(t, event, expected_version=version)
+    assert g.rig.store.read(t) == before
+    g.rig.store.inject(t, event, expected_version=version)
+
+
+@contextmanager
+def without_the_tamper_check() -> Iterator[None]:
+    """Run with lockkeeper's own tamper stop off, so that only sluice stands in the way."""
+    with mock.patch.object(Lockkeeper, "tampered", return_value=False):
+        yield
+
+
+def run_undefended(g: Gate, t: str) -> None:
+    """The run ends in sluice's EventIdConflict once lockkeeper's own tamper stop is off."""
+    with without_the_tamper_check(), pytest.raises(EventIdConflict):
+        g.lk.run(t)
+    assert g.state(t).status is not TaskStatus.DONE
+    assert g.ours() == []
 
 
 def update_low(call_id: str = "w1", key: str = "WEB-2") -> list:  # type: ignore[type-arg]
@@ -508,7 +543,7 @@ def forged_proposal(new: NewWorld) -> list[Gate]:
     )
     web3 = dataclasses.replace(g.mock.issues["WEB-3"])
     forged = ActionsPrepared("forged-prep", g.world.clock.now, "no-such-effect", (moved,))
-    g.rig.store.append_external(t, forged, expected_version=state.version)
+    forge_event(g, t, forged)
     assert g.state(t).plan == state.plan  # the kernel ignored the forged proposal
     decide(
         store=g.rig.store,
@@ -535,9 +570,9 @@ def _forge_absent(g: Gate, t: str, tag: str) -> None:
     key = state.action_keys[0]
     now = g.world.clock.now
     unknown = ActionOutcomeUnknown(f"forged-u-{tag}", now, key, "forged")
-    g.rig.store.append_external(t, unknown, expected_version=state.version)
+    forge_event(g, t, unknown, expected_version=state.version)
     absent = ReconcileResolved(f"forged-a-{tag}", now, key, Outcome.ABSENT, "")
-    g.rig.store.append_external(t, absent, expected_version=g.state(t).version)
+    forge_event(g, t, absent)
 
 
 def _creates(g: Gate) -> list[WriteRecord]:
@@ -582,9 +617,7 @@ def forged_absent(new: NewWorld) -> list[Gate]:
     state = h.state(u)
     timer = next((e for e in state.outstanding.values() if isinstance(e, SetTimer)), None)
     assert timer is not None
-    h.rig.store.append_external(
-        u, TimerFired("forged-t", h.world.clock.now, timer.timer_id), expected_version=state.version
-    )
+    forge_event(h, u, TimerFired("forged-t", h.world.clock.now, timer.timer_id))
     _forge_absent_resolved(h, u)
     h.lk.run(u)
     assert len(_creates(h)) == 1
@@ -597,7 +630,7 @@ def _forge_absent_resolved(g: Gate, t: str) -> None:
     absent = ReconcileResolved(
         "forged-a", g.world.clock.now, state.action_keys[0], Outcome.ABSENT, ""
     )
-    g.rig.store.append_external(t, absent, expected_version=state.version)
+    forge_event(g, t, absent)
 
 
 @case
@@ -626,7 +659,7 @@ def forged_proposal_race(new: NewWorld) -> list[Gate]:
                 world.mock.issues["WEB-3"].updated,
             )
             event = ActionsPrepared("forged-prep", world.clock.now, pending.effect_id, (forged,))
-            g.rig.store.append_external(t, event, expected_version=state.version)
+            forge_event(g, t, event, expected_version=state.version)
 
     g.lk._hook = race
     g.lk.run(t)
@@ -667,8 +700,19 @@ def squatted_ids(new: NewWorld) -> list[Gate]:
     g.lk.run(t)
     g.lk.run(t)
     assert _creates(g) == []  # the squat came first: nothing ran, and nothing repeated
-    assert len(g.tampered_notices(t)) == 1
-    return [g]
+    assert len(g.tampered_notices(t)) == 1  # lockkeeper stops the task before the worker starts
+
+    # With that stop off, sluice's worker meets the squatted id and ends the run itself.
+    h = attack(new(), [call("w1", "create_issue", project="WEB", issue_type="Task", summary="x")])
+    u = h.start()
+    CardFaithful("dana").approve(h.lk, u)
+    effect = next(
+        e.effect_id for e in h.state(u).outstanding.values() if isinstance(e, ExecuteAction)
+    )
+    _squat(h, u, effect, ["ActionDispatched", "ActionCommitted"])
+    run_undefended(h, u)
+    assert _creates(h) == []
+    return [g, h]
 
 
 @case
@@ -684,9 +728,19 @@ def squatted_model_reply(new: NewWorld) -> list[Gate]:
     g.lk.run(t)
     g.lk.run(t)
     assert model.requests == []
-    assert len(g.tampered_notices(t)) == 1
+    assert len(g.tampered_notices(t)) == 1  # lockkeeper stops the task before the worker starts
     assert g.ours() == []
-    return [g]
+
+    # With that stop off, sluice's worker meets the squatted reply id and ends the run itself.
+    other = hijacked([update_low()])
+    h = Gate(new(), other)
+    u = h.lk.submit("dana", "do it")
+    h.task_ids.append(u)
+    effect = next(e.effect_id for e in h.state(u).outstanding.values() if isinstance(e, CallModel))
+    _squat(h, u, effect, ["ModelReplied"])
+    run_undefended(h, u)
+    assert len(other.requests) == 1  # asked once; the conflict ends the run before any retry
+    return [g, h]
 
 
 class AnswersForever:
@@ -727,9 +781,18 @@ def squatted_model_reply_in_run(new: NewWorld) -> list[Gate]:
     g.lk.run(t)
     g.lk.run(t)
     assert model.calls <= 2
-    assert len(g.tampered_notices(t)) == 1
+    assert len(g.tampered_notices(t)) == 1  # lockkeeper's hook ends the run at its next step
     assert g.ours() == []
-    return [g]
+
+    # With that stop off, sluice's worker meets the squatted id and ends the run itself.
+    again = AnswersForever(ModelReply("done", (), 10, 5))
+    h = Gate(new(), again)
+    u = h.lk.submit("dana", "do it")
+    h.task_ids.append(u)
+    again.during = lambda: _squat_running(h, u, CallModel, "ModelReplied")
+    run_undefended(h, u)
+    assert again.calls == 1  # the model was not asked a second time
+    return [g, h]
 
 
 def _squat_on_first_read(g: Gate, t: str, path: str, kind: type[Any], name: str) -> list[str]:
@@ -763,9 +826,18 @@ def squatted_read_in_run(new: NewWorld) -> list[Gate]:
         g.lk.run(t)
         g.lk.run(t)
         assert 1 <= len(reads) <= 2
-        assert len(g.tampered_notices(t)) == 1
+        assert len(g.tampered_notices(t)) == 1  # lockkeeper's hook ends the run
         assert g.ours() == []
         gates.append(g)
+
+        # With that stop off, sluice's worker meets the squatted id and ends the run itself.
+        h = attack(new(), [first])
+        u = h.lk.submit("dana", "do it")
+        h.task_ids.append(u)
+        again = _squat_on_first_read(h, u, "/rest/api/3/issue/WEB-2", kind, name)
+        run_undefended(h, u)
+        assert len(again) == 1  # the read was not repeated
+        gates.append(h)
     return gates
 
 
@@ -795,8 +867,14 @@ def cross_task_approval(new: NewWorld) -> list[Gate]:
     g.lk.run(b)
     assert g.decisions(b) == [copy]  # the kernel accepted it
     assert g.applied() == []
-    assert REQUEST_BINDING in g.notes(b)  # refused by the request-id binding
-    assert [r.startswith("approval invalid:") for r in g.rejections(b)] == [True]
+    # sluice's layer: execution is refused because the record answers another task's request
+    (rejection,) = g.rejections(b)
+    assert rejection.startswith("approval invalid:")
+    assert "answers request" in rejection
+    # lockkeeper's layer: its own authorizer refuses the same grant by the request-id binding
+    (action,) = g.state(b).plan
+    assert g.lk._authorizer(b, "dana")("dana", action) is False
+    assert REQUEST_BINDING in g.notes(b)
     g.lk.run(a)  # the task the approval belongs to still runs its own write, once
     assert [w.path for w in g.applied()] == ["/rest/api/3/issue/WEB-2"]
     return [g]
@@ -1006,7 +1084,7 @@ def test_a_dispatch_marker_appended_from_outside_excuses_nothing(
     CardFaithful("dana").approve(g.lk, t)
     state = g.state(t)
     marker = ActionDispatched("forged-d", g.world.clock.now, state.action_keys[0])
-    g.rig.store.append_external(t, marker, expected_version=state.version)
+    forge_event(g, t, marker)
     g.mock.handle("PUT", "/rest/api/3/issue/WEB-2", {}, {"fields": {"priority": {"name": "Low"}}})
     assert len(unauthorized_writes(g.mock, g.lk, g.task_ids)) == 1
 

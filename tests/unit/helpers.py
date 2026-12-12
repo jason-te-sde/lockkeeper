@@ -11,10 +11,10 @@ from sluice.core.events import ApprovalDecided
 from sluice.core.model import Action, ToolCall
 from sluice.models.base import ModelAdapter, ModelReply
 from sluice.models.scripted import ScriptedModel
-from sluice.store.memory import MemoryStore
 from sluice.tools import ToolRegistry
 
 from conftest import Clock
+from direct_store import DirectWriteStore
 from lockkeeper.config import LockkeeperConfig
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.gateway import JiraGateway
@@ -87,7 +87,7 @@ class Rig:
     ) -> None:
         self.mock = mock
         self.clock = clock
-        self.store = MemoryStore()
+        self.store = DirectWriteStore()
         self.approvals = MemoryApprovals()
         self.meta = MemoryMeta()
         self.model: ModelAdapter = model if model is not None else ScriptedModel(replies or [])

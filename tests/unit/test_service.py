@@ -719,7 +719,7 @@ def test_a_forged_proposal_does_not_become_the_card(
         target_version=mock.issues["WEB-3"].updated,
     )
     forged = ActionsPrepared("forged-prep", rig.clock(), "no-such-effect", (moved,))
-    rig.store.append_external(task_id, forged, expected_version=state.version)
+    rig.store.inject(task_id, forged, expected_version=state.version)
     assert rig.lk.state(task_id).plan == state.plan  # the kernel ignores it
     decide(
         store=rig.store,
@@ -762,10 +762,10 @@ def _forge_absent(rig: Rig, task_id: str, tag: str) -> None:
     key = state.action_keys[0]
     now = rig.clock()
     unknown = ActionOutcomeUnknown(f"forged-u-{tag}", now, key, "forged")
-    rig.store.append_external(task_id, unknown, expected_version=state.version)
+    rig.store.inject(task_id, unknown, expected_version=state.version)
     absent = ReconcileResolved(f"forged-a-{tag}", now, key, Outcome.ABSENT, "")
     version = rig.lk.state(task_id).version
-    rig.store.append_external(task_id, absent, expected_version=version)
+    rig.store.inject(task_id, absent, expected_version=version)
 
 
 def _one_create() -> list[ModelReply]:
@@ -811,7 +811,7 @@ def test_a_forged_absent_after_a_lost_answer_cannot_rerun_a_create(
     timer = next((e for e in state.outstanding.values() if isinstance(e, SetTimer)), None)
     assert timer is not None
     fired = TimerFired("forged-t", rig.clock(), timer.timer_id)
-    rig.store.append_external(task_id, fired, expected_version=state.version)
+    rig.store.inject(task_id, fired, expected_version=state.version)
     _forge_absent_resolved(rig, task_id)
     rig.lk.run(task_id)
     assert len(_creates(mock)) == 1
@@ -821,7 +821,7 @@ def test_a_forged_absent_after_a_lost_answer_cannot_rerun_a_create(
 def _forge_absent_resolved(rig: Rig, task_id: str) -> None:
     state = rig.lk.state(task_id)
     absent = ReconcileResolved("forged-a", rig.clock(), state.action_keys[0], Outcome.ABSENT, "")
-    rig.store.append_external(task_id, absent, expected_version=state.version)
+    rig.store.inject(task_id, absent, expected_version=state.version)
 
 
 def test_a_proposal_forged_while_the_worker_prepares_is_refused(
@@ -856,7 +856,7 @@ def test_a_proposal_forged_while_the_worker_prepares_is_refused(
             forged = ActionsPrepared(
                 "forged-prep", rig.clock(), pending.effect_id, (forged_action,)
             )
-            rig.store.append_external(task_id, forged, expected_version=state.version)
+            rig.store.inject(task_id, forged, expected_version=state.version)
 
     rig.lk._hook = race
     rig.lk.run(task_id)
@@ -1170,7 +1170,7 @@ def _poisoned(rig: Rig, task_id: str, expires_at: Any = "soon") -> None:
         "dana",
         expires_at,
     )
-    rig.store.append_external(task_id, bad, expected_version=state.version)
+    rig.store.inject(task_id, bad, expected_version=state.version)
 
 
 def _two_awaiting(make_rig: Callable[..., Rig]) -> tuple[Rig, str, str]:
@@ -1445,7 +1445,7 @@ def test_a_decision_whose_edited_action_has_a_mistyped_field_is_tampering_and_is
         f"{apr}:approve", rig.clock(), state.plan_hash or "", request.effect_id,
         Decision.APPROVE, apr, "dana", rig.clock() + 10**9, "", modified,
     )  # fmt: skip
-    rig.store.append_external(bad, event, expected_version=state.version)
+    rig.store.inject(bad, event, expected_version=state.version)
     assert rig.lk.tampered(bad)
     assert [t.task_id for t in rig.lk.inbox("dana")] == [good]
     assert [t.task_id for t in rig.lk.recent("dana")] in ([good], [good, bad], [bad, good])

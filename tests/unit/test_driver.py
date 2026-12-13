@@ -1920,7 +1920,7 @@ def test_awaiting_at_kills_counts_tasks_between_proposal_and_decision_at_each_ve
         {"t": 20.0, "verified": True},
         {"t": 30.0, "verified": False},  # never killed anything
     ]
-    records = [
+    records: list[dict[str, Any]] = [
         {"t_proposal": 5.0, "t_decided": 15.0},  # waiting at 10
         {"t_proposal": 8.0, "t_decided": None},  # never decided: waiting at 10 and 20
         {"t_proposal": 25.0, "t_decided": 26.0},  # waiting at no kill

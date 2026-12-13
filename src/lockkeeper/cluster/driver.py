@@ -1475,6 +1475,7 @@ def phase(
     except Exception as exc:
         pctx.log(f"phase {run_name}: step collect failed: {exc!r}")
         outcome.raised("collect", exc)
+    outcome.facts.update(_awaiting_facts(pctx))
     if evidence:
         _need_evidence(ctx, run_name, outcome)
     pctx.save_json(
@@ -1534,6 +1535,44 @@ def _rollout_side(ctx: Ctx, job_done: Callable[[], bool], tracker: RestartTracke
         if number == 0:
             _gap(job_done, PARAMS.e2_gap_s)
     return result
+
+
+def awaiting_at_kills(
+    kills: Sequence[Mapping[str, Any]], records: Sequence[Mapping[str, Any]]
+) -> dict[str, int]:
+    """Count the tasks awaiting approval at each verified kill.
+
+    A task counts as awaiting from the moment its client saw the proposal until it posted a
+    decision, or for good if it never did. The client sees the proposal after the server
+    records it and decides after its think time, so this is a lower bound. Kill times come from
+    the driver's clock and record times from the load generator's (see Known limits).
+    """
+    windows = [
+        (float(r["t_proposal"]), r.get("t_decided"))
+        for r in records
+        if r.get("t_proposal") is not None
+    ]
+    with_any = pairs = 0
+    for kill in kills:
+        if not kill.get("verified"):
+            continue
+        t = float(kill["t"])
+        n = sum(1 for start, end in windows if start <= t and (end is None or t < float(end)))
+        pairs += n
+        with_any += n > 0
+    return {"kills_during_approval": with_any, "awaiting_at_kills": pairs}
+
+
+def _awaiting_facts(ctx: Ctx) -> dict[str, int]:
+    """`awaiting_at_kills` over the phase's saved kills and records; empty without kills."""
+    try:
+        kills = [json.loads(x) for x in (ctx.out / "kills.jsonl").read_text("utf-8").splitlines()]
+        lines = (ctx.out / "records.jsonl").read_text("utf-8").splitlines()
+        return awaiting_at_kills(kills, [json.loads(x) for x in lines])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        if not isinstance(exc, FileNotFoundError):
+            ctx.log(f"awaiting-at-kill count failed: {type(exc).__name__}")
+        return {}
 
 
 def _interrupted(ctx: Ctx, run_name: str) -> int | None:

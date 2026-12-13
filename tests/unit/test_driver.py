@@ -1910,3 +1910,56 @@ def test_every_subprocess_call_and_wait_is_bounded() -> None:
 )
 def test_the_scanner_catches_unbounded_constructs(source: str) -> None:
     assert scan(source), source
+
+
+def test_awaiting_at_kills_counts_tasks_between_proposal_and_decision_at_each_verified_kill() -> (
+    None
+):
+    kills = [
+        {"t": 10.0, "verified": True},
+        {"t": 20.0, "verified": True},
+        {"t": 30.0, "verified": False},  # never killed anything
+    ]
+    records = [
+        {"t_proposal": 5.0, "t_decided": 15.0},  # waiting at 10
+        {"t_proposal": 8.0, "t_decided": None},  # never decided: waiting at 10 and 20
+        {"t_proposal": 25.0, "t_decided": 26.0},  # waiting at no kill
+        {"t_proposal": None, "t_decided": None},  # never reached a proposal
+        {},
+    ]
+    assert driver.awaiting_at_kills(kills, records) == {
+        "kills_during_approval": 2,
+        "awaiting_at_kills": 3,
+    }
+
+
+def test_a_kill_phase_reports_the_tasks_awaiting_approval_at_its_kills(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    waiting = {"t_proposal": 0.0, "t_decided": None}
+    cluster.records_text = (
+        f"RECORD {json.dumps(record(1) | waiting)}\n"
+        f"RECORD {json.dumps(record(2) | {'t_proposal': 0.0, 't_decided': 1.0})}\n"
+        'SUMMARY {"requested": 2, "tasks": 2}\n'
+    )
+    install(monkeypatch, cluster)
+
+    def side(ctx: driver.Ctx, job_done: Callable[[], bool], tracker: Any) -> driver.SideResult:
+        ctx.append_json("kills.jsonl", {"t": 5.0, "verified": True})
+        return driver.SideResult()
+
+    out = driver.phase(driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60, side=side)
+    assert out.facts["kills_during_approval"] == 1
+    assert out.facts["awaiting_at_kills"] == 1
+    saved = json.loads((tmp_path / "r" / "outcome.json").read_text())
+    assert saved["facts"]["awaiting_at_kills"] == 1
+
+
+def test_a_phase_without_kills_reports_no_awaiting_counts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    out = driver.phase(driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60)
+    assert "awaiting_at_kills" not in out.facts

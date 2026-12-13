@@ -787,6 +787,7 @@ class Cluster:
         self.complete_after_polls: int | None = None
         self.fail_job_apply_for: str | None = None
         self.fail_scale_to: int | None = None
+        self.total_deadlines: dict[str, float] = {}  # load Job name -> its --total-deadline
         self.exec_effective = True
         self.delete_effective = True
         self.records_text: str | None = None
@@ -907,6 +908,8 @@ class Cluster:
             if "--tasks" in args:
                 self.tasks = int(args[args.index("--tasks") + 1])
             name = job["metadata"]["name"]
+            if "--total-deadline" in args:
+                self.total_deadlines[name] = float(args[args.index("--total-deadline") + 1])
             if self.fail_job_apply_for and name == f"loadgen-{self.fail_job_apply_for}":
                 return 1, "", "boom"
             return 0, "", ""
@@ -994,6 +997,24 @@ def test_e2_fails_when_the_load_ends_before_every_rollout_ran(
     assert out.code != 0
     assert any("rollouts" in n for n in out.notes)
     assert len((tmp_path / "e2" / "rollouts.jsonl").read_text().splitlines()) == 2
+
+
+# E2's load on DigitalOcean ran at 0.48 tasks/s (E1's at 0.43), so its 1200 tasks need about
+# 2500 s. Under the shared 1800 s load deadline the load stopped after 933 tasks.
+DOKS_LOAD_RATE = 0.4  # tasks/s, rounded down from the DigitalOcean run
+
+
+def test_e2_load_deadline_leaves_time_for_every_task_at_the_doks_rate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_restarts = 6  # the load outlasts all six rollouts
+    install(monkeypatch, cluster)
+    code = driver.experiment(
+        driver.Ctx(tmp_path), "e2", target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    assert code == 0
+    assert cluster.total_deadlines["loadgen-e2"] >= driver.Params().e2_tasks / DOKS_LOAD_RATE
 
 
 def test_e2_fails_on_a_nonzero_restart_rc(

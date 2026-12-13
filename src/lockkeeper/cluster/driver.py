@@ -98,6 +98,9 @@ class Params:
     # E2: rolling deploys (†)
     e2_times: int = 3
     e2_tasks: int = 1200  # long enough for six rollouts; the rehearsal tunes it
+    # 1200 tasks at the 0.48 tasks/s measured on DigitalOcean take about 2500 s, more than the
+    # shared load deadline allows.
+    e2_deadline_s: float = 3600.0
     # The gap is measured from the END of the previous rollout (restart plus status), not from
     # its start, so a slow rollout never shortens the pause before the next one.
     e2_gap_s: float = 30.0
@@ -1654,7 +1657,13 @@ def experiment(
                 except Exception as exc:
                     plan.broke("clear-hooks", exc)
         elif name == "e2":
-            go("e2", clients=p.e1_clients, tasks=p.e2_tasks, side=_rollout_side)
+            go(
+                "e2",
+                clients=p.e1_clients,
+                tasks=p.e2_tasks,
+                deadline_s=p.e2_deadline_s,
+                side=_rollout_side,
+            )
         elif name == "e3":
             original = worker_replicas(ctx)
             try:

@@ -50,7 +50,9 @@ class RunQueue(Protocol):
         """Record the version the run ended at, then settle the row.
 
         Unmarked since the claim: park the row, or schedule it at `wake_at_ms`. Marked
-        meanwhile: due now. Failures reset either way. The seen version never moves backwards.
+        meanwhile, or ending at a version below one an earlier finish recorded: due now, since
+        `wake_at_ms` was computed from stale state. Failures reset either way. The seen version
+        never moves backwards.
         """
         ...
 
@@ -119,11 +121,12 @@ class MemoryRunQueue:
     def finish(self, claim: Claim, *, wake_at_ms: int | None, version: int, now_ms: int) -> None:
         """Record the version the run ended at, then settle the row."""
         with self._lock:
-            self._seen[claim.task_id] = max(version, self._seen.get(claim.task_id, version))
+            seen = max(version, self._seen.get(claim.task_id, version))
+            self._seen[claim.task_id] = seen
             row = self._rows.get(claim.task_id)
             if row is None:
                 return
-            if row.gen != claim.gen:
+            if row.gen != claim.gen or seen > version:
                 row.due_at_ms = now_ms
             else:
                 row.due_at_ms = wake_at_ms
@@ -207,17 +210,22 @@ class PostgresRunQueue:
 
     def finish(self, claim: Claim, *, wake_at_ms: int | None, version: int, now_ms: int) -> None:
         """Record the version the run ended at, then settle the row."""
+        # One transaction: the upsert locks the seen row, so concurrent finishes of one task
+        # settle the runnable row in the order their versions were recorded.
         with psycopg.connect(self._dsn) as conn:
-            conn.execute(
+            seen = conn.execute(
                 "INSERT INTO lockkeeper_seen (task_id, version) VALUES (%s, %s) "
                 "ON CONFLICT (task_id) DO UPDATE SET "
-                "version = GREATEST(lockkeeper_seen.version, EXCLUDED.version)",
+                "version = GREATEST(lockkeeper_seen.version, EXCLUDED.version) "
+                "RETURNING version",
                 (claim.task_id, version),
-            )
+            ).fetchone()
+            stale = seen is not None and seen[0] > version
             conn.execute(
                 "UPDATE lockkeeper_runnable SET failures = 0, "
-                "due_at_ms = CASE WHEN gen = %s THEN %s::bigint ELSE %s END WHERE task_id = %s",
-                (claim.gen, wake_at_ms, now_ms, claim.task_id),
+                "due_at_ms = CASE WHEN gen = %s AND NOT %s THEN %s::bigint ELSE %s END "
+                "WHERE task_id = %s",
+                (claim.gen, stale, wake_at_ms, now_ms, claim.task_id),
             )
 
     def fail(self, claim: Claim, *, retry_at_ms: int, now_ms: int) -> None:

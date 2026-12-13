@@ -123,6 +123,19 @@ class RunQueueContract:
         queue.finish(a, wake_at_ms=None, version=1, now_ms=1400)
         assert queue.claim(1400, 5000, 10) == [Claim("t", 2, 0)]
 
+    def test_a_finish_that_saw_a_shorter_log_than_an_earlier_finish_reruns_now(
+        self, queue: RunQueue
+    ) -> None:
+        # Two claims at one generation: the run that read less of the log computed its wake
+        # time from stale state, so it must not park the task when it finishes last.
+        queue.mark("t", 1000)
+        (a,) = queue.claim(1000, 100, 10)
+        (b,) = queue.claim(1200, 100, 10)
+        assert a.gen == b.gen
+        queue.finish(b, wake_at_ms=2000, version=5, now_ms=1300)
+        queue.finish(a, wake_at_ms=None, version=3, now_ms=1400)
+        assert queue.due_at("t") == 1400
+
     def test_a_late_fail_does_not_revive_a_parked_row(self, queue: RunQueue) -> None:
         queue.mark("t", 1000)
         (c,) = queue.claim(1000, 100, 10)

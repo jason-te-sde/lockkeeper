@@ -8,7 +8,7 @@ import re
 import sys
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -194,7 +194,7 @@ def _read_failed(exc: Exception) -> dict[str, JSON]:
 
 
 def audit_run(
-    mock: MockJira,
+    mock: MockJira | Callable[[], MockJira],
     service: Lockkeeper,
     expected: Sequence[Expectation],
     *,
@@ -207,8 +207,13 @@ def audit_run(
     task gets an entry in `lost_detail` (see `_lost_detail`); `queue`, when given, supplies its
     run-queue row.
     """
-    writes = classify_writes(mock, service, service._store.task_ids())
+    # Lifecycles first, then the mock: a task's write lands before the task finishes, so every
+    # task read as finished has its write in a snapshot taken afterwards. `mock` may be a
+    # function that fetches the snapshot, so that it is taken here, after the lifecycles.
     lifecycles = {item.task_id: _lifecycle(service, item.task_id) for item in expected}
+    if not isinstance(mock, MockJira):
+        mock = mock()
+    writes = classify_writes(mock, service, service._store.task_ids())
     lost_ids = [t for t, name in lifecycles.items() if name not in TERMINAL_LIFECYCLES]
     lost: list[JSON] = list(lost_ids)
     wrong = _wrong_outcomes(mock, expected, lifecycles)
@@ -297,8 +302,9 @@ def run_command(config: Path, mock_url: str, expect: Path, out: Path) -> int:
         key = binding_key()
         expected = read_expectations(expect)
         service = read_only_service(config, dsn, key, mock_url)
-        mock = fetch_mock(mock_url)
-        result = audit_run(mock, service, expected, queue=PostgresRunQueue(dsn))
+        result = audit_run(
+            lambda: fetch_mock(mock_url), service, expected, queue=PostgresRunQueue(dsn)
+        )
     except (
         ConfigError,
         OSError,

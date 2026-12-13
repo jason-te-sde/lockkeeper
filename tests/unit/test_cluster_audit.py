@@ -254,6 +254,32 @@ def test_an_approved_task_that_did_not_write_is_a_wrong_outcome(
     assert result["pass"] is False
 
 
+def test_the_audit_reads_lifecycles_before_it_snapshots_the_mock(
+    rig: Rig, load_mock: MockJira, clock: Clock
+) -> None:
+    """A task that finishes between the two reads must not look finished and unwritten.
+
+    In the DigitalOcean E2 run the load stopped at its deadline with approved tasks still in
+    flight. The audit snapshotted the mock first and read lifecycles afterwards, so 8 tasks that
+    wrote and finished in between were reported as approved tasks without a write.
+    """
+    expected = [submit(rig, 1, "create", "approve")]
+    task_id = rig.lk.submit("dana", load_request(RUN, 3, "update"))
+    rig.runner.drain()
+    view = rig.lk.view(task_id, "dana")
+    rig.lk.decide(task_id, "dana", view.plan_hash or "", Decision.APPROVE)
+    rig.runner.enqueue(task_id)  # approved, not yet run
+    expected.append(Expectation(task_id, f"{RUN}-3", "update", "LOAD-3", "approve"))
+
+    def fetch() -> MockJira:
+        snapshot = MockJira.restore(load_mock.dump(), clock)
+        rig.runner.drain()  # the task writes and finishes after the snapshot
+        return snapshot
+
+    result = audit_run(fetch, rig.lk, expected)
+    assert result["lost"] == [task_id]  # unfinished when the audit read it, as it was
+
+
 def test_an_interrupted_dispatch_is_counted(rig: Rig, load_mock: MockJira, clock: Clock) -> None:
     fired: list[int] = []
 

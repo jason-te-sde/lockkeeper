@@ -788,6 +788,7 @@ class Cluster:
         self.fail_job_apply_for: str | None = None
         self.fail_scale_to: int | None = None
         self.total_deadlines: dict[str, float] = {}  # load Job name -> its --total-deadline
+        self.active_deadlines: dict[str, int | None] = {}  # Job name -> activeDeadlineSeconds
         self.exec_effective = True
         self.delete_effective = True
         self.records_text: str | None = None
@@ -910,6 +911,7 @@ class Cluster:
             name = job["metadata"]["name"]
             if "--total-deadline" in args:
                 self.total_deadlines[name] = float(args[args.index("--total-deadline") + 1])
+            self.active_deadlines[name] = job["spec"].get("activeDeadlineSeconds")
             if self.fail_job_apply_for and name == f"loadgen-{self.fail_job_apply_for}":
                 return 1, "", "boom"
             return 0, "", ""
@@ -1015,6 +1017,20 @@ def test_e2_load_deadline_leaves_time_for_every_task_at_the_doks_rate(
     )
     assert code == 0
     assert cluster.total_deadlines["loadgen-e2"] >= driver.Params().e2_tasks / DOKS_LOAD_RATE
+
+
+# The audit reads every task in the store. On DigitalOcean, after 5000 tasks, E2's audit took
+# 295 s, and the 240 s Job deadline killed it.
+DOKS_AUDIT_S = 295
+
+
+def test_the_audit_job_deadline_covers_the_audit_measured_on_doks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    driver.phase(driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60)
+    assert (cluster.active_deadlines["audit-r"] or 0) >= DOKS_AUDIT_S
 
 
 def test_e2_fails_on_a_nonzero_restart_rc(

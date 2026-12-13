@@ -276,13 +276,16 @@ def render(ctx: Ctx, target: str, image: str | None = None) -> str:
 
 
 def _ready_nodes(ctx: Ctx) -> list[dict[str, Any]]:
-    """Return the nodes once all are Ready; after `nodes_ready_s` return them as they are."""
+    """Return the nodes once all are settled; after `nodes_ready_s` return them as they are.
+
+    Settled means Ready with no startup taint left (`k8s.node_settled`).
+    """
     latest: list[dict[str, Any]] = []
 
     def all_ready() -> bool:
         nonlocal latest
         latest = kube_json(ctx, ["get", "nodes"], namespaced=False)["items"]
-        return all(k8s.node_ready(n) for n in latest)
+        return all(k8s.node_settled(n) for n in latest)
 
     try:
         wait_until(
@@ -292,8 +295,10 @@ def _ready_nodes(ctx: Ctx) -> list[dict[str, Any]]:
             every_s=PARAMS.poll_s,
         )
     except TimeoutError:
-        waiting = [n["metadata"]["name"] for n in latest if not k8s.node_ready(n)]
-        ctx.log(f"fit: nodes not Ready after {PARAMS.nodes_ready_s:.0f}s: {waiting}")
+        waiting = [n["metadata"]["name"] for n in latest if not k8s.node_settled(n)]
+        ctx.log(
+            f"fit: nodes not Ready or still starting after {PARAMS.nodes_ready_s:.0f}s: {waiting}"
+        )
     return latest
 
 

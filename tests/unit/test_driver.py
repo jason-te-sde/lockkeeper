@@ -231,6 +231,71 @@ def test_fit_waits_until_every_node_is_ready(
     assert result["excluded"] == {}
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "node.kubernetes.io/not-ready",
+        "node.kubernetes.io/unreachable",
+        "node.kubernetes.io/network-unavailable",
+        "node.cloudprovider.kubernetes.io/uninitialized",
+    ],
+)
+def test_fit_waits_for_startup_taints_to_clear_after_nodes_report_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str
+) -> None:
+    # A node reports Ready a few seconds before its startup taint is removed: kind rehearsal 5
+    # ran fit in that gap and found every node excluded.
+    taint = [{"key": key, "effect": "NoSchedule"}]
+    reads = {"n": 0}
+
+    def respond(cmd: list[str], _: str | None) -> tuple[int, str, str]:
+        if has(cmd, "get", "nodes"):
+            reads["n"] += 1
+            settled = reads["n"] >= 3
+            nodes = [
+                node("w1", "8000m", taints=None if settled else taint),
+                node("w2", "8000m", taints=None if settled else taint),
+            ]
+            return 0, json.dumps({"items": nodes}), ""
+        if has(cmd, "get", "pods"):
+            return 0, json.dumps({"items": []}), ""
+        if "kustomize" in cmd:
+            return 0, KUSTOMIZE, ""
+        raise AssertionError(cmd)
+
+    install(monkeypatch, respond)
+    assert driver.main(["fit", "--target", "doks", "--out", str(tmp_path)]) == 0
+    result = json.loads((tmp_path / "fit.json").read_text())
+    assert reads["n"] >= 3
+    assert sorted(result["nodes"]) == ["w1", "w2"]
+    assert result["excluded"] == {}
+
+
+def test_fit_does_not_wait_for_a_permanent_taint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A control-plane taint never clears; fit must not spend `nodes_ready_s` waiting on it.
+    nodes = [
+        node(
+            "cp",
+            "8000m",
+            taints=[{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}],
+        ),
+        node("w1", "8000m"),
+    ]
+    reads = {"n": 0}
+    respond = fit_responder(nodes, [])
+
+    def counting(cmd: list[str], env: str | None) -> tuple[int, str, str]:
+        if has(cmd, "get", "nodes"):
+            reads["n"] += 1
+        return respond(cmd, env)
+
+    install(monkeypatch, counting)
+    driver.main(["fit", "--target", "doks", "--out", str(tmp_path)])
+    assert reads["n"] == 1
+
+
 def test_a_not_ready_node_without_a_taint_is_excluded_as_not_ready(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -90,6 +90,26 @@ def node_ready(node: Mapping[str, Any]) -> bool:
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
+STARTUP_TAINTS = frozenset(
+    {
+        "node.kubernetes.io/not-ready",
+        "node.kubernetes.io/unreachable",
+        "node.kubernetes.io/network-unavailable",
+        "node.cloudprovider.kubernetes.io/uninitialized",
+    }
+)
+"""Taints Kubernetes puts on a starting node and removes once it is up.
+
+A node can report Ready a few seconds before these are gone.
+"""
+
+
+def node_settled(node: Mapping[str, Any]) -> bool:
+    """Say whether the node is Ready and no startup taint is left on it."""
+    taints = node.get("spec", {}).get("taints", [])
+    return node_ready(node) and not any(t.get("key") in STARTUP_TAINTS for t in taints)
+
+
 def exclusion_reason(node: Mapping[str, Any]) -> str | None:
     """Say why a node takes none of our pods (not Ready, cordoned, tainted), else None."""
     spec = node.get("spec", {})

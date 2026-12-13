@@ -62,7 +62,7 @@ Parameters marked † are set by the rehearsal and frozen in the commit that pre
 
 ### E0: fit and smoke
 
-- `driver fit` first waits up to 180 s for every node to report Ready. It then reads each node's allocatable CPU and memory and the requests already placed on it. It places every pod first-fit, adding a surge pod per Deployment plus the load and audit Jobs, and fails if anything does not fit. `fit.json` names every node it left out and why: cordoned, a taint, or not Ready.
+- `driver fit` first waits up to 180 s for every node to report Ready and lose its startup taints (`not-ready`, `unreachable`, `network-unavailable`, and the cloud provider's `uninitialized`). A node reports Ready a few seconds before those taints are removed; the kind rehearsal ran fit in that gap once and found every node excluded. It then reads each node's allocatable CPU and memory and the requests already placed on it. It places every pod first-fit, adding a surge pod per Deployment plus the load and audit Jobs, and fails if anything does not fit. `fit.json` names every node it left out and why: cordoned, a taint, or not Ready.
 - The smoke run is 20 tasks with 4 clients, then the audit. It must pass before any experiment.
 
 ### E1: worker kills

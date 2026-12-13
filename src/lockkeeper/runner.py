@@ -2,8 +2,13 @@
 
 sluice's `Worker.run` returns as soon as only future timers remain, so something must run the
 task again when a timer is due. The runner keeps one wake-up time per task: the earliest
-outstanding `SetTimer`, or the moment a lease held by a dead process expires. A task is never
-run by two threads at once; an `enqueue` that arrives while it runs makes it run again.
+outstanding `SetTimer`, or the moment a lease held by a live or dead process expires. A task
+with no live lease that still has an outstanding effect other than a timer or an approval
+request is owed a run now: sluice's `Worker.run` can stop with work left (a dispatch that
+started too late, a lease that was too short, a lease lost) and relies on the host to run the
+task again, so the runner schedules it `RERUN_DELAY_MS` later. A task that waits for a human
+has only an approval request and timers outstanding and parks. A task is never run by two
+threads at once; an `enqueue` that arrives while it runs makes it run again.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ import time
 from collections import deque
 from typing import Protocol
 
-from sluice.core.effects import SetTimer
+from sluice.core.effects import RequestApproval, SetTimer
 from sluice.core.model import TERMINAL
 from sluice.core.state import TaskState
 from sluice.store.base import EventStore
@@ -25,6 +30,11 @@ from lockkeeper.service import Lockkeeper, NotFound
 IDLE_WAIT_S = 1.0
 MAX_FAILURES = 6
 MAX_BACKOFF_S = 30
+RERUN_DELAY_MS = 1000
+"""How long after a run that stopped with work left the task runs again.
+
+Not 0: a run that keeps stopping early (for example on `lease_too_short`) must not spin.
+"""
 
 
 class AdvanceableClock(Protocol):
@@ -223,11 +233,25 @@ class Runner:
         return now + backoff_s * 1000
 
     def _wake_at(self, task_id: str, state: TaskState) -> int | None:
-        """When the task needs to run again without anyone asking, or None."""
-        if state.status in TERMINAL or self._service.tampered(task_id):
-            return None
-        times = [e.fire_at for e in state.outstanding.values() if isinstance(e, SetTimer)]
-        lease = self._store.lease(task_id)
-        if lease is not None and lease.expires_at > self._clock.now_ms():
-            times.append(lease.expires_at)
-        return min(times) if times else None
+        return wake_at(self._service, self._store, self._clock, task_id, state)
+
+
+def wake_at(
+    service: Lockkeeper, store: EventStore, clock: Clock, task_id: str, state: TaskState
+) -> int | None:
+    """When the task needs to run again without anyone asking, or None.
+
+    The earliest of: an outstanding timer, the expiry of a live lease, and (when no live lease
+    exists and an effect other than a timer or an approval request is outstanding) now plus
+    `RERUN_DELAY_MS`. Terminal and tampered tasks return None.
+    """
+    if state.status in TERMINAL or service.tampered(task_id):
+        return None
+    now = clock.now_ms()
+    times = [e.fire_at for e in state.outstanding.values() if isinstance(e, SetTimer)]
+    lease = store.lease(task_id)
+    if lease is not None and lease.expires_at > now:
+        times.append(lease.expires_at)
+    elif any(not isinstance(e, SetTimer | RequestApproval) for e in state.outstanding.values()):
+        times.append(now + RERUN_DELAY_MS)
+    return min(times) if times else None

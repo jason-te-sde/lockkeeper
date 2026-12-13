@@ -12,6 +12,7 @@ from sluice.core.events import ApprovalDecided
 from sluice.core.model import Decision, TaskStatus, ToolCall
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
+from sluice.worker.pump import LEASE_MARGIN_MS
 
 from conftest import Clock
 from direct_store import DirectWriteStore
@@ -186,6 +187,28 @@ def test_a_task_held_by_a_dead_lease_is_retried_when_the_lease_expires(
     fresh = Runner(rig.lk, rig.store, rig.clock)
     assert fresh.recover() == 1
     fresh.drain()
+    assert rig.lk.view(task_id, "dana").lifecycle == "notified"
+    assert len([w for w in mock.writes if w.actor == "lockkeeper" and w.applied]) == 1
+
+
+def test_a_run_that_stops_with_a_dispatched_action_is_run_again(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.drain()
+    approve(rig, task_id)
+    slowed: list[int] = []
+
+    def stall(point: str, worker: Any) -> None:
+        if point == "after_dispatch" and not slowed:
+            slowed.append(1)
+            rig.clock.advance_to(rig.clock.now_ms() + LEASE_MARGIN_MS + 1)
+
+    rig.lk._hook = stall
+    rig.runner.drain()
+    assert slowed
+    assert rig.lk.state(task_id).status is TaskStatus.DONE
     assert rig.lk.view(task_id, "dana").lifecycle == "notified"
     assert len([w for w in mock.writes if w.actor == "lockkeeper" and w.applied]) == 1
 

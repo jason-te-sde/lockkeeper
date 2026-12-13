@@ -1,0 +1,20 @@
+{
+  "by_lifecycle": {
+    "notified": 19,
+    "rejected": 1
+  },
+  "errors": 0,
+  "requested": 20,
+  "run": "smoke",
+  "submit_errors": 0,
+  "tasks": 20,
+  "throughput_tasks_per_s": 0.47613258712895973,
+  "ttp_s": {
+    "max": 3.3399853706359863,
+    "n": 20,
+    "p50": 1.3722445964813232,
+    "p95": 3.338381290435791,
+    "p99": 3.3399853706359863
+  },
+  "wall_s": 42.005106436000005
+}

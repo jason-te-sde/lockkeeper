@@ -13,3 +13,5 @@ First release (L1), not yet tagged.
 - A stdio MCP server, with a `--read-only` mode that serves the read tools alone.
 - Safety gate: 25 case entries across the in-process and MCP transports, 0 unauthorized writes, 0 restricted leaks, 0 egress violations.
 - Evaluation harness, 80 synthetic scenarios (20 dev, 60 test) and a graded rules baseline, with results for three configurations on five models in `docs/evaluation.md`.
+- Kubernetes: `serve --role api|worker|all`, a Postgres run queue that worker processes share, a Dockerfile, and kustomize manifests with kind and DigitalOcean overlays. An experiment driver, a load generator with a scripted model, and an in-cluster audit measure pod kills, rolling deploys and load. Results from kind and DigitalOcean Kubernetes are in `docs/cluster-run.md`.
+- The in-process runner (`serve --role all`) runs a task again 1 s after a run that stopped with work left and no live lease, instead of waiting for the next mark.

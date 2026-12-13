@@ -1,0 +1,51 @@
+2026-12-12T22:02:48Z start; HEAD 2446d77; experiments: smoke e1 e2 e3
+2026-12-12T22:02:55Z docker up
+2026-12-12T22:02:56Z removing leftover kind cluster
+Deleting cluster "lockkeeper" ...
+Deleted nodes: ["lockkeeper-worker2" "lockkeeper-control-plane" "lockkeeper-worker"]
+sha256:2e79c92b77c308e780a4213ecd3b03c6460d31fb7869e7b07ec660e1742c63db
+2026-12-12T22:03:06Z image built: sha256:2e79c92b77c308e780a4213ecd3b03c6460d31fb7869e7b07ec660e1742c63db 62541655
+Creating cluster "lockkeeper" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+ • Waiting ≤ 3m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+ • Ready after 25s 💚
+Set kubectl context to "kind-lockkeeper"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-lockkeeper
+
+Have a nice day! 👋
+Image: "lockkeeper:dev" with ID "sha256:2e79c92b77c308e780a4213ecd3b03c6460d31fb7869e7b07ec660e1742c63db" not yet present on node "lockkeeper-worker2", loading...
+Image: "lockkeeper:dev" with ID "sha256:2e79c92b77c308e780a4213ecd3b03c6460d31fb7869e7b07ec660e1742c63db" not yet present on node "lockkeeper-control-plane", loading...
+Image: "lockkeeper:dev" with ID "sha256:2e79c92b77c308e780a4213ecd3b03c6460d31fb7869e7b07ec660e1742c63db" not yet present on node "lockkeeper-worker", loading...
+2026-12-12T22:05:20Z cluster up
+fit: does not fit (15 pods)
+2026-12-12T22:05:21Z fit exit 1
+2026-12-12T22:05:21Z experiment smoke: start
+2026-12-12T22:07:41Z experiment smoke: exit 0
+2026-12-12T22:07:41Z experiment e1: start
+2026-12-12T22:52:34Z experiment e1: exit 1
+2026-12-12T22:52:34Z experiment e2: start
+2026-12-12T23:07:59Z experiment e2: exit 0
+2026-12-12T23:07:59Z experiment e3: start
+2026-12-12T23:32:39Z experiment e3: exit 0
+2026-12-12T23:32:39Z done rc_all=1
+2026-12-12T23:32:39Z cleanup: deleting kind cluster
+Deleting cluster "lockkeeper" ...
+Deleted nodes: ["lockkeeper-worker2" "lockkeeper-control-plane" "lockkeeper-worker"]
+2026-12-12T23:32:43Z cleanup: quitting Docker
+2026-12-12T23:33:33Z cleanup: docker down

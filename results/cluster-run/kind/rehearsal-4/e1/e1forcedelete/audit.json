@@ -1,0 +1,33 @@
+{
+  "authorized_writes": 1098,
+  "crash": {
+    "interrupted_dispatches": 10,
+    "max_epoch": 3,
+    "reconcile_absent": 1,
+    "reconcile_found": 8,
+    "reconciles": 9,
+    "redispatches": 1
+  },
+  "duplicate_examples": [],
+  "duplicate_writes": 0,
+  "lifecycles": {
+    "committing": 1,
+    "notified": 599
+  },
+  "lost": [
+    "lk-31f612036f3f458f"
+  ],
+  "pass": false,
+  "tasks": 600,
+  "terminal": 599,
+  "unauthorized_examples": [],
+  "unauthorized_writes": 0,
+  "wrong_outcomes": [
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1forcedelete-633",
+      "task_id": "lk-31f612036f3f458f"
+    }
+  ]
+}

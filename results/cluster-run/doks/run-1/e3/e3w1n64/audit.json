@@ -1,0 +1,1937 @@
+{
+  "authorized_writes": 3145,
+  "crash": {
+    "interrupted_dispatches": 0,
+    "max_epoch": 2,
+    "reconcile_absent": 0,
+    "reconcile_found": 0,
+    "reconciles": 0,
+    "redispatches": 0
+  },
+  "duplicate_examples": [],
+  "duplicate_writes": 0,
+  "lifecycles": {
+    "awaiting_approval": 40,
+    "notified": 192,
+    "researching": 24
+  },
+  "lost": [
+    "lk-b5fcfb79ec7a46df",
+    "lk-b321f69b56994436",
+    "lk-27e85668c8a742bf",
+    "lk-6fdbce4811ee462b",
+    "lk-df798f7ebea64916",
+    "lk-52c4485681d74cf8",
+    "lk-d612cf0ab3334243",
+    "lk-0a05eab9219d4488",
+    "lk-8548d081691c4bfd",
+    "lk-73ea2b68b45c4271",
+    "lk-48b4ca025e2c4aff",
+    "lk-eebf4f0125444e0e",
+    "lk-32733980f6774967",
+    "lk-55c3828ae7514bfb",
+    "lk-7829be950a27456e",
+    "lk-fc6f9d1e58604139",
+    "lk-da1b57ffcbc24d74",
+    "lk-8127b496bd274024",
+    "lk-4ca43a88071c4ff4",
+    "lk-b3fa853cfd2c4eb1",
+    "lk-97d10a8b55d74ab8",
+    "lk-e0b08de4f6e54770",
+    "lk-16b68f45495942e1",
+    "lk-4882e1077b9f460c",
+    "lk-3e73e587b9ff4087",
+    "lk-d376fedfd03d44d4",
+    "lk-d379942a5a0f4831",
+    "lk-12b5f0f7f5b74066",
+    "lk-e9bda43234f948f2",
+    "lk-c345a11862cd486c",
+    "lk-f9227f9e768f4d4f",
+    "lk-68725592b38d4abb",
+    "lk-36b30c31cba146fb",
+    "lk-44c5eacb00fd48e6",
+    "lk-b68e3d7aca164604",
+    "lk-99ac3f2d41ff4bdc",
+    "lk-dad0db8156a4453b",
+    "lk-d99b1ae897374dfd",
+    "lk-d60940771df14342",
+    "lk-6ef2d263061e45b7",
+    "lk-767744a26b6c4ac8",
+    "lk-ad68393807a942c8",
+    "lk-6a583730a3b845cb",
+    "lk-d6a83384f66944d6",
+    "lk-d735b024ef1a4fec",
+    "lk-abd6867b7e784671",
+    "lk-b4acc76dcd0c451c",
+    "lk-4190e58f26844985",
+    "lk-49550644c42f4302",
+    "lk-6c73a002c62040d4",
+    "lk-33b05a71b0d54d83",
+    "lk-88c97f3559214be3",
+    "lk-c7df2f1be895474f",
+    "lk-673478791b5b4dc6",
+    "lk-3d6f28ab70a24895",
+    "lk-4ca37e80e07e41e5",
+    "lk-46246b7182234230",
+    "lk-9bda1c6af8da418f",
+    "lk-ef1cbe84f3084baa",
+    "lk-fa64b61688ad4a3e",
+    "lk-dd30fde00cfa4bad",
+    "lk-a95a174f44fb4f92",
+    "lk-9ecc4c786e494257",
+    "lk-8f5ed68747574dd8"
+  ],
+  "lost_detail": {
+    "lk-0a05eab9219d4488": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-12b5f0f7f5b74066": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-16b68f45495942e1": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-27e85668c8a742bf": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-32733980f6774967": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-33b05a71b0d54d83": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145779,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-36b30c31cba146fb": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-3d6f28ab70a24895": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145728,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-3e73e587b9ff4087": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-4190e58f26844985": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145685,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-44c5eacb00fd48e6": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-46246b7182234230": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146249,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-4882e1077b9f460c": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-48b4ca025e2c4aff": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-49550644c42f4302": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145788,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-4ca37e80e07e41e5": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145896,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-4ca43a88071c4ff4": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-52c4485681d74cf8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-55c3828ae7514bfb": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-673478791b5b4dc6": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145677,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-68725592b38d4abb": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-6a583730a3b845cb": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193392987,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-6c73a002c62040d4": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193395905,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-6ef2d263061e45b7": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-6fdbce4811ee462b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-73ea2b68b45c4271": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-767744a26b6c4ac8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-7829be950a27456e": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-8127b496bd274024": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193391327,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-8548d081691c4bfd": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-88c97f3559214be3": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145790,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-8f5ed68747574dd8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146365,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-97d10a8b55d74ab8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-99ac3f2d41ff4bdc": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-9bda1c6af8da418f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146274,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-9ecc4c786e494257": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146273,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-a95a174f44fb4f92": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146342,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-abd6867b7e784671": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-ad68393807a942c8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b321f69b56994436": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b3fa853cfd2c4eb1": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b4acc76dcd0c451c": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b5fcfb79ec7a46df": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b68e3d7aca164604": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-c345a11862cd486c": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-c7df2f1be895474f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193145798,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d376fedfd03d44d4": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d379942a5a0f4831": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d60940771df14342": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d612cf0ab3334243": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d6a83384f66944d6": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d735b024ef1a4fec": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d99b1ae897374dfd": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193393116,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-da1b57ffcbc24d74": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-dad0db8156a4453b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-dd30fde00cfa4bad": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146275,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-df798f7ebea64916": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-e0b08de4f6e54770": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-e9bda43234f948f2": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-eebf4f0125444e0e": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-ef1cbe84f3084baa": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146249,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-f9227f9e768f4d4f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-fa64b61688ad4a3e": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797193146327,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-fc6f9d1e58604139": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    }
+  },
+  "pass": false,
+  "tasks": 256,
+  "terminal": 192,
+  "unauthorized_examples": [],
+  "unauthorized_writes": 0,
+  "wrong_outcomes": [
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3726",
+      "task_id": "lk-09b42b673b6c4f10"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3727",
+      "task_id": "lk-0745620db9e94fc8"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3729",
+      "task_id": "lk-5650956e44ab4b42"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3730",
+      "task_id": "lk-e7a55ed029494792"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3731",
+      "task_id": "lk-97b7bc6c73f74ac1"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3732",
+      "task_id": "lk-18e747339223404b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3733",
+      "task_id": "lk-41eac73957eb4582"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3734",
+      "task_id": "lk-723be36095de420a"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3735",
+      "task_id": "lk-fa45f823a64e4595"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3736",
+      "task_id": "lk-a9f8922525e9443c"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3737",
+      "task_id": "lk-506b99f8afe041b6"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3738",
+      "task_id": "lk-89d21f3d9db146bc"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3740",
+      "task_id": "lk-3c562473a8704672"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3739",
+      "task_id": "lk-9c8778e69f7a4d4e"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3756",
+      "task_id": "lk-6df70d0286ca4efc"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3754",
+      "task_id": "lk-61b4aa7ecd894674"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3741",
+      "task_id": "lk-3d8dd9d7ca254843"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3748",
+      "task_id": "lk-e6d391d6e8974bb2"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3742",
+      "task_id": "lk-bd7fdb999e964c11"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3755",
+      "task_id": "lk-6a642fe7201d453c"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3753",
+      "task_id": "lk-02792138116141d9"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3747",
+      "task_id": "lk-bfcccdd17a0e4786"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3750",
+      "task_id": "lk-498382f12c284fa3"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3751",
+      "task_id": "lk-680ef339f0bf4542"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3743",
+      "task_id": "lk-d80b136b1f61474d"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3744",
+      "task_id": "lk-f3c30abe2e9f41fc"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3746",
+      "task_id": "lk-9071f6b0bd2a4b97"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3745",
+      "task_id": "lk-f306d450ff5a437a"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3749",
+      "task_id": "lk-0c99de1e2a5243a8"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-3752",
+      "task_id": "lk-e4dc17dcc3914d89"
+    }
+  ]
+}

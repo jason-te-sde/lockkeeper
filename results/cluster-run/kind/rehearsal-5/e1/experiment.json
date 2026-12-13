@@ -1,0 +1,10 @@
+{
+  "errors": [],
+  "exit": 0,
+  "experiment": "e1",
+  "phases": {
+    "e1forcedelete": "ok",
+    "e1hook": "ok",
+    "e1sigkill": "ok"
+  }
+}

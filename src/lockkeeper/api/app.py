@@ -26,6 +26,7 @@ from lockkeeper.api.schemas import (
 from lockkeeper.api.session import COOKIE, MAX_AGE_S, SEPARATOR, sign, verify
 from lockkeeper.api.sse import stream_task
 from lockkeeper.config import LockkeeperConfig
+from lockkeeper.qrunner import QueueRunner
 from lockkeeper.runner import Runner
 from lockkeeper.service import IDENTITY_ARGS, InvalidEdit, Lockkeeper, NotAllowed, NotFound
 
@@ -99,7 +100,7 @@ def _json(value: Any) -> Any:
 
 def create_app(
     service: Lockkeeper,
-    runner: Runner | None,
+    runner: Runner | QueueRunner | None,
     *,
     session_secret: bytes,
     cfg: LockkeeperConfig,
@@ -147,6 +148,10 @@ def create_app(
     @app.exception_handler(Exception)
     async def failed(_request: Request, _exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": "internal error"}, status_code=500)
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, bool]:
+        return {"ok": True}
 
     @app.post("/api/session")
     def login(body: LoginBody) -> JSONResponse:

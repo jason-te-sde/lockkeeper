@@ -1,0 +1,13 @@
+{
+  "code": 1,
+  "error": null,
+  "facts": {
+    "kills": 12,
+    "verified_kills": 12
+  },
+  "failed_step": null,
+  "notes": [
+    "e1sigkill: 2 interrupted dispatches is not evidence"
+  ],
+  "run": "e1sigkill"
+}

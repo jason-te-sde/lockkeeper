@@ -21,6 +21,7 @@ from sluice.worker.ports import Hook
 from sluice.worker.pump import Worker
 
 from lockkeeper.config import ConfigError
+from lockkeeper.runner import Runner
 from lockkeeper.wiring import binding_key, build_service, hook_from_env
 
 WAIT_S = 120.0
@@ -95,8 +96,10 @@ def _second(config: Path, dsn: str, task_id: str) -> int:
     reply = ModelReply(FINAL, (), 10, 5)
     built = build_service(config, dsn=dsn, scripted=[reply])
     try:
-        built.runner.start()
-        recovered = built.runner.recover()
+        runner = built.runner
+        assert isinstance(runner, Runner)
+        runner.start()
+        recovered = runner.recover()
         sys.stdout.write(f"recovered={recovered}\n")
         sys.stdout.flush()
         service = built.service

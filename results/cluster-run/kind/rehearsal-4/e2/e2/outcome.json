@@ -1,0 +1,11 @@
+{
+  "code": 0,
+  "error": null,
+  "facts": {
+    "lockkeeper-api_rollouts": 3,
+    "lockkeeper-worker_rollouts": 3
+  },
+  "failed_step": null,
+  "notes": [],
+  "run": "e2"
+}

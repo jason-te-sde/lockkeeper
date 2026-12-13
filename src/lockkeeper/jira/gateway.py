@@ -49,6 +49,10 @@ class IssueDetail:
     links: list[Link]  # only links to issues confirmed readable
 
 
+WRITE_READ_TIMEOUT_S = 4.0
+"""How long the write client waits on one socket read; see `make_write_client`."""
+
+
 def make_write_client(base_url: str, email: str, token: str) -> JiraClient:
     """Build the client the write path uses: short timeouts and no read retries.
 
@@ -60,7 +64,7 @@ def make_write_client(base_url: str, email: str, token: str) -> JiraClient:
     http = httpx.Client(
         base_url=base_url,
         auth=httpx.BasicAuth(email, token),
-        timeout=httpx.Timeout(connect=2.0, read=4.0, write=2.0, pool=1.0),
+        timeout=httpx.Timeout(connect=2.0, read=WRITE_READ_TIMEOUT_S, write=2.0, pool=1.0),
         follow_redirects=False,
     )
     return JiraClient(base_url, email, token, http=http, read_retries=0)

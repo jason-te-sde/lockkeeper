@@ -1,0 +1,13 @@
+{
+  "code": 1,
+  "error": null,
+  "facts": {
+    "kills": 20,
+    "verified_kills": 20
+  },
+  "failed_step": null,
+  "notes": [
+    "e1forcedelete: audit did not pass"
+  ],
+  "run": "e1forcedelete"
+}

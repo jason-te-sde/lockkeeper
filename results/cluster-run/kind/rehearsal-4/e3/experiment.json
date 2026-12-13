@@ -1,0 +1,15 @@
+{
+  "errors": [],
+  "exit": 0,
+  "experiment": "e3",
+  "phases": {
+    "e3w1n1": "ok",
+    "e3w1n16": "ok",
+    "e3w1n4": "ok",
+    "e3w1n64": "ok",
+    "e3w3n1": "ok",
+    "e3w3n16": "ok",
+    "e3w3n4": "ok",
+    "e3w3n64": "ok"
+  }
+}

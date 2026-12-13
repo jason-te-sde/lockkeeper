@@ -223,6 +223,7 @@ class Lockkeeper:
         tools: Callable[[], AbstractContextManager[ToolRegistry]] | None = None,
         on_runnable: Callable[[str], None] | None = None,
         hook: Hook | None = None,
+        worker_id: str = "lockkeeper",
     ) -> None:
         """Wire the service to its stores, Jira, the model and the runtime."""
         self._cfg = cfg
@@ -237,6 +238,7 @@ class Lockkeeper:
         self._tools = tools
         self._on_runnable = on_runnable
         self._hook = hook
+        self._worker_id = worker_id
         self._specs = {spec.name: spec for spec in WRITE_SPECS}
 
     # -- helpers -----------------------------------------------------------------------------
@@ -324,7 +326,7 @@ class Lockkeeper:
         sinks = _Sinks(self._meta, self._clock, self._redact_for)
         with self._registry() as registry:
             worker = Worker(
-                worker_id="lockkeeper",
+                worker_id=self._worker_id,
                 store=self._store,
                 cfg=self._kernel,
                 model=self._model,

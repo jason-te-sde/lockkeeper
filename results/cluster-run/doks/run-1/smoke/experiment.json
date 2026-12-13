@@ -1,0 +1,8 @@
+{
+  "errors": [],
+  "exit": 0,
+  "experiment": "smoke",
+  "phases": {
+    "smoke": "ok"
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "delta": {
+    "audit-e1forcedelete-n67bc": {
+      "run": 0
+    },
+    "audit-e1hook-kmrzj": {
+      "run": 0
+    },
+    "audit-e1sigkill-jj6gt": {
+      "run": 0
+    },
+    "audit-smoke-n4hp8": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-g4xcv": {
+      "run": 0
+    },
+    "loadgen-e1hook-dvgg5": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-7qrmk": {
+      "run": 0
+    },
+    "loadgen-smoke-xjr4f": {
+      "run": 0
+    },
+    "lockkeeper-api-c78c4d4b4-2hjzt": {
+      "api": 0
+    },
+    "lockkeeper-api-c78c4d4b4-xkngf": {
+      "api": 0
+    },
+    "lockkeeper-worker-66d66d848-bfmvg": {
+      "worker": 0
+    },
+    "lockkeeper-worker-7bc86d4849-2srqq": {
+      "worker": 4
+    },
+    "lockkeeper-worker-7bc86d4849-69jhg": {
+      "worker": 4
+    },
+    "lockkeeper-worker-7bc86d4849-hbkkh": {
+      "worker": 4
+    },
+    "mock-jira-8b9868946-hx68r": {
+      "mock-jira": 0
+    },
+    "pgbouncer-6cc5f55697-tkwz5": {
+      "pgbouncer": 0
+    }
+  },
+  "raw": {
+    "audit-e1forcedelete-n67bc": {
+      "run": 0
+    },
+    "audit-e1hook-kmrzj": {
+      "run": 0
+    },
+    "audit-e1sigkill-jj6gt": {
+      "run": 0
+    },
+    "audit-smoke-n4hp8": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-g4xcv": {
+      "run": 0
+    },
+    "loadgen-e1hook-dvgg5": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-7qrmk": {
+      "run": 0
+    },
+    "loadgen-smoke-xjr4f": {
+      "run": 0
+    },
+    "lockkeeper-api-c78c4d4b4-2hjzt": {
+      "api": 0
+    },
+    "lockkeeper-api-c78c4d4b4-xkngf": {
+      "api": 0
+    },
+    "lockkeeper-worker-66d66d848-bfmvg": {
+      "worker": 0
+    },
+    "lockkeeper-worker-7bc86d4849-2srqq": {
+      "worker": 4
+    },
+    "lockkeeper-worker-7bc86d4849-69jhg": {
+      "worker": 4
+    },
+    "lockkeeper-worker-7bc86d4849-hbkkh": {
+      "worker": 4
+    },
+    "mock-jira-8b9868946-hx68r": {
+      "mock-jira": 0
+    },
+    "pgbouncer-6cc5f55697-tkwz5": {
+      "pgbouncer": 0
+    }
+  },
+  "total_delta": 12
+}

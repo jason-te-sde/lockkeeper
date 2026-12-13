@@ -1,0 +1,234 @@
+{
+  "authorized_writes": 823,
+  "crash": {
+    "interrupted_dispatches": 61,
+    "max_epoch": 5,
+    "reconcile_absent": 27,
+    "reconcile_found": 27,
+    "reconciles": 54,
+    "redispatches": 19
+  },
+  "duplicate_examples": [],
+  "duplicate_writes": 0,
+  "lifecycles": {
+    "awaiting_approval": 33,
+    "committing": 9,
+    "needs_attention": 1,
+    "notified": 85,
+    "rejected": 1,
+    "researching": 42
+  },
+  "lost": [
+    "lk-315d21c58aa541d9",
+    "lk-2f2ac6f9060f4cb4",
+    "lk-1d9bbf4814194d24",
+    "lk-1c73365d26224b25",
+    "lk-773e0babb107409b",
+    "lk-e3df1c725d7f4ef7",
+    "lk-1c11323288794b4a",
+    "lk-842975fc8b1549f4",
+    "lk-a0476c2753974f1e",
+    "lk-0181a09f499d405a",
+    "lk-35080a53d74c4367",
+    "lk-74c04b834e20465b",
+    "lk-aef4ee3a7c7f4f3a",
+    "lk-317230a4544047e7",
+    "lk-4ec842a5634c4661",
+    "lk-5492e6820dbd41ab",
+    "lk-32c163b999c34bf4",
+    "lk-3ffffa5687524929",
+    "lk-dae39c4408c74a19",
+    "lk-7f7d5d26e1af4c64",
+    "lk-c4c371c4c9704387",
+    "lk-c6d0d4b75cc4474f",
+    "lk-16e8bb64a52f4c6e",
+    "lk-fd080a3edf7a49fa",
+    "lk-c78ecab5be154904",
+    "lk-a7da36117c434861",
+    "lk-a3db7bfc1fb54855",
+    "lk-a98e619dcec64bdc",
+    "lk-9ae5ef9123734a59",
+    "lk-9db32e62b40a44cf",
+    "lk-e733cb90ca2b4224",
+    "lk-ac4e9f4d51844831",
+    "lk-e789b46a862e40c2",
+    "lk-4294d76156b14edb",
+    "lk-290b8419c5b240dc",
+    "lk-a90d8730b6ca44ad",
+    "lk-d2643707fd45440f",
+    "lk-a4f5a53133bf4c5a",
+    "lk-04b2dbd08b084974",
+    "lk-1d6402a03f9c471a",
+    "lk-d8e69e4b76114dd4",
+    "lk-74ab3b677a8946d0",
+    "lk-90980ae7359845af",
+    "lk-8085005f88524bde",
+    "lk-e01307bff26b4cbf",
+    "lk-f36d1e9295b94beb",
+    "lk-798a4af2d08147a0",
+    "lk-1b74a5e7f5054a61",
+    "lk-d631f58ef7454f99",
+    "lk-2041a3c10e824cde",
+    "lk-b5493c01482841cf",
+    "lk-703f3960d17d4459",
+    "lk-5f8edeef02644a61",
+    "lk-cf679bf0e0024116",
+    "lk-13fd0a1a7b334daa",
+    "lk-68fffc4ca40a4270",
+    "lk-d53f75c7fe5f46df",
+    "lk-2e871df92c354d25",
+    "lk-1016476976204e0e",
+    "lk-c1b8bf9a27b24a38",
+    "lk-2ebe77c883b1406b",
+    "lk-95c4348f851e41c2",
+    "lk-5c0ae1a4f89a4029",
+    "lk-79f1126bf858457a",
+    "lk-9f971af109154b41",
+    "lk-72d3083bd19d477b",
+    "lk-3dfcb3b9c191485e",
+    "lk-bdfdd8b2e07b4489",
+    "lk-ed4be056844d4afe",
+    "lk-e586bf380d7745f5",
+    "lk-9ae809129cbf46f5",
+    "lk-c8997f5e76d64ff5",
+    "lk-868b5e7fcbfa4e81",
+    "lk-fa97c84f98684e30",
+    "lk-a5583f4c8c944dd3",
+    "lk-180524b9c9e94bc6",
+    "lk-f584c3d9d5b740e7",
+    "lk-cf50f4002c21482b",
+    "lk-04e43621ba784a95",
+    "lk-c7a67665b9a64ad5",
+    "lk-483717e631124e9a",
+    "lk-cd662446f91e461e",
+    "lk-3c61f74589e04d52",
+    "lk-540dd3311237464b"
+  ],
+  "pass": false,
+  "tasks": 171,
+  "terminal": 87,
+  "unauthorized_examples": [],
+  "unauthorized_writes": 0,
+  "wrong_outcomes": [
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-882",
+      "task_id": "lk-315d21c58aa541d9"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-884",
+      "task_id": "lk-2f2ac6f9060f4cb4"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-885",
+      "task_id": "lk-1d9bbf4814194d24"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-889",
+      "task_id": "lk-773e0babb107409b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-890",
+      "task_id": "lk-e3df1c725d7f4ef7"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-891",
+      "task_id": "lk-b296f816b3d94f8a"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-897",
+      "task_id": "lk-35080a53d74c4367"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-896",
+      "task_id": "lk-74c04b834e20465b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-900",
+      "task_id": "lk-aef4ee3a7c7f4f3a"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-911",
+      "task_id": "lk-317230a4544047e7"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-914",
+      "task_id": "lk-4ec842a5634c4661"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-933",
+      "task_id": "lk-ac4e9f4d51844831"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-936",
+      "task_id": "lk-e789b46a862e40c2"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-938",
+      "task_id": "lk-4294d76156b14edb"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-939",
+      "task_id": "lk-290b8419c5b240dc"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-940",
+      "task_id": "lk-a90d8730b6ca44ad"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-941",
+      "task_id": "lk-d2643707fd45440f"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-942",
+      "task_id": "lk-a4f5a53133bf4c5a"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-943",
+      "task_id": "lk-04b2dbd08b084974"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e1hook-944",
+      "task_id": "lk-1d6402a03f9c471a"
+    }
+  ]
+}

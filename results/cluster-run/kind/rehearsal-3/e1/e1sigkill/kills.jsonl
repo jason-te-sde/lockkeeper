@@ -1,0 +1,8 @@
+{"mode": "sigkill", "node": "lockkeeper-worker2", "pod": "lockkeeper-worker-6f8d9cfc95-2n6ht", "rc": 0, "t": 1797113312.0710652, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker", "pod": "lockkeeper-worker-6f8d9cfc95-fptdt", "rc": 0, "t": 1797113363.1947148, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker", "pod": "lockkeeper-worker-6f8d9cfc95-bb4q6", "rc": 0, "t": 1797113420.7218308, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker2", "pod": "lockkeeper-worker-6f8d9cfc95-2n6ht", "rc": 0, "t": 1797113476.008032, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker", "pod": "lockkeeper-worker-6f8d9cfc95-bb4q6", "rc": 0, "t": 1797113522.921679, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker", "pod": "lockkeeper-worker-6f8d9cfc95-fptdt", "rc": 0, "t": 1797113582.230554, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker2", "pod": "lockkeeper-worker-6f8d9cfc95-2n6ht", "rc": 0, "t": 1797113635.375645, "verified": false}
+{"mode": "sigkill", "node": "lockkeeper-worker", "pod": "lockkeeper-worker-6f8d9cfc95-fptdt", "rc": 0, "t": 1797113692.526212, "verified": false}

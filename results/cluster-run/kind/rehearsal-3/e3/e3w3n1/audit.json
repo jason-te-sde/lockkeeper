@@ -1,0 +1,23 @@
+{
+  "authorized_writes": 1960,
+  "crash": {
+    "interrupted_dispatches": 0,
+    "max_epoch": 2,
+    "reconcile_absent": 0,
+    "reconcile_found": 0,
+    "reconciles": 0,
+    "redispatches": 0
+  },
+  "duplicate_examples": [],
+  "duplicate_writes": 0,
+  "lifecycles": {
+    "notified": 40
+  },
+  "lost": [],
+  "pass": true,
+  "tasks": 40,
+  "terminal": 40,
+  "unauthorized_examples": [],
+  "unauthorized_writes": 0,
+  "wrong_outcomes": []
+}

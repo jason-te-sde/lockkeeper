@@ -1,0 +1,175 @@
+{
+  "delta": {
+    "audit-e1forcedelete-ptr6n": {
+      "run": 0
+    },
+    "audit-e1sigkill-lvltx": {
+      "run": 0
+    },
+    "audit-smoke-cqbs5": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-7sf65": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-qrqb2": {
+      "run": 0
+    },
+    "loadgen-smoke-shdnr": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-g4m24": {
+      "api": 0
+    },
+    "lockkeeper-api-6c444c6b49-lzfhs": {
+      "api": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-2n6ht": {
+      "worker": 1
+    },
+    "lockkeeper-worker-6f8d9cfc95-77wdq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-8nnw2": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-92nns": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-9nkxs": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-bb4q6": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-fptdt": {
+      "worker": 1
+    },
+    "lockkeeper-worker-6f8d9cfc95-gdzlq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-qfd8p": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-qppfq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-rq9cb": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-rs2dm": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-vkr9f": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-wzvs7": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-xfwjq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-z4fhv": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-z7s8m": {
+      "worker": 0
+    },
+    "mock-jira-d67b6d9f-sn98f": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-jp6td": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-m9d7p": {
+      "postgres": 0
+    }
+  },
+  "raw": {
+    "audit-e1forcedelete-ptr6n": {
+      "run": 0
+    },
+    "audit-e1sigkill-lvltx": {
+      "run": 0
+    },
+    "audit-smoke-cqbs5": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-7sf65": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-qrqb2": {
+      "run": 0
+    },
+    "loadgen-smoke-shdnr": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-g4m24": {
+      "api": 3
+    },
+    "lockkeeper-api-6c444c6b49-lzfhs": {
+      "api": 3
+    },
+    "lockkeeper-worker-6f8d9cfc95-2n6ht": {
+      "worker": 6
+    },
+    "lockkeeper-worker-6f8d9cfc95-77wdq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-8nnw2": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-92nns": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-9nkxs": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-bb4q6": {
+      "worker": 5
+    },
+    "lockkeeper-worker-6f8d9cfc95-fptdt": {
+      "worker": 6
+    },
+    "lockkeeper-worker-6f8d9cfc95-gdzlq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-qfd8p": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-qppfq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-rq9cb": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-rs2dm": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-vkr9f": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-wzvs7": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-xfwjq": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-z4fhv": {
+      "worker": 0
+    },
+    "lockkeeper-worker-6f8d9cfc95-z7s8m": {
+      "worker": 0
+    },
+    "mock-jira-d67b6d9f-sn98f": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-jp6td": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-m9d7p": {
+      "postgres": 0
+    }
+  },
+  "total_delta": 2
+}

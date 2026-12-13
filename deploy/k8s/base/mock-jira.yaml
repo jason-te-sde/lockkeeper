@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-jira
+  labels:
+    app.kubernetes.io/name: mock-jira
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-jira
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-jira
+        app.kubernetes.io/part-of: lockkeeper
+    spec:
+      containers:
+        - name: mock-jira
+          image: lockkeeper:dev
+          args:
+            - mock-jira
+            - --fixture
+            - /app/fixtures/base.yaml
+            - --load-issues
+            - "6000"
+            - --host
+            - 0.0.0.0
+            - --site-url
+            - http://mock-jira:8710
+            - --write-delay-ms
+            - 300:1500
+            - --seed
+            - "1"
+          ports:
+            - name: http
+              containerPort: 8710
+          readinessProbe:
+            httpGet:
+              path: /_mock/healthz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-jira
+  labels:
+    app.kubernetes.io/name: mock-jira
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-jira
+  ports:
+    - name: http
+      port: 8710
+      targetPort: http

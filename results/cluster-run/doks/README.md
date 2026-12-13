@@ -1,0 +1,18 @@
+# DigitalOcean Kubernetes run
+
+The measured run of the protocol in `docs/cluster-run.md`, on 2026-12-13 in sfo2: DigitalOcean Kubernetes 1.37.2 with two c-4 nodes, Managed PostgreSQL 17 (db-s-1vcpu-2gb) behind PgBouncer in the cluster, the scripted model and the mock Jira. The results and their limits are in the Results section of `docs/cluster-run.md`.
+
+| Directory | Driver commit | Image commit | Experiments |
+| --- | --- | --- | --- |
+| `run-1` | 653703a | 653703a | fit, smoke, E1, E2, E3 |
+| `run-1/e2-rerun` | 790694d | 653703a | E2 |
+
+`run-1` keeps `run.log`, `fit/fit.json`, and per experiment `experiment.json` and, per phase, `outcome.json`, `audit.json`, `summary.json`, `client_errors.json`, `records.jsonl`, `kills.jsonl` or `rollouts.jsonl`, and `collect/restarts.json` and `collect/kill_lines.json`. The rest of what the driver writes (pod and node JSON, events, step logs, expectations) is left out for size.
+
+These files come from outside the driver:
+
+- `cpu_stat.jsonl`: each pod's cgroup CPU counters (`usage_usec`, `nr_periods`, `nr_throttled`, `throttled_usec`), read every 60 s with `kubectl exec` from 17:42Z to the end. The counters restart with each container.
+- `pgbouncer_stats.log`: PgBouncer's own once-a-minute statistics lines from 20:09Z to the end. Its log rotates within minutes under this load, so earlier lines were gone.
+- `e2-rerun/e2/audit-long.json`: the rerun's audit. The driver's audit Job hit its 240 s deadline, and the same Job was created again by hand with a 1200 s deadline. The driver's own `outcome.json` for the rerun records the timeout.
+- `run-1/observations.md`: the readings taken by hand while the cluster was up, each with its command and output.
+- `cpu_table.py`: prints each pod's CPU use and throttling per window from `cpu_stat.jsonl`; the CPU table in `docs/cluster-run.md` summarizes its output.

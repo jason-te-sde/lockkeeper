@@ -1,0 +1,23 @@
+{
+  "by_lifecycle": {
+    "approved": 1,
+    "awaiting_approval": 2,
+    "committing": 43,
+    "notified": 55,
+    "rejected": 5
+  },
+  "errors": 127,
+  "requested": 400,
+  "run": "e1hook",
+  "submit_errors": 0,
+  "tasks": 187,
+  "throughput_tasks_per_s": 0.033328830223607296,
+  "ttp_s": {
+    "max": 298.7350676059723,
+    "n": 106,
+    "p50": 16.32362151145935,
+    "p95": 239.9666290283203,
+    "p99": 297.2574369907379
+  },
+  "wall_s": 1800.2432007799998
+}

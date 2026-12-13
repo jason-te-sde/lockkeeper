@@ -1,5 +1,6 @@
-# DEV ONLY credentials (same as postgres.yaml). Session pooling: sluice holds advisory locks
-# and LISTEN/NOTIFY per connection, which transaction pooling would break.
+# DEV ONLY credentials (same as postgres.yaml). Session pooling: the migration holds a
+# session-level advisory lock across autocommit statements (wiring.migrate_all), which
+# transaction pooling would split across server connections.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

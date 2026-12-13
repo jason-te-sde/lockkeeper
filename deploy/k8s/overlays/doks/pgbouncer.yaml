@@ -1,6 +1,7 @@
 # In front of the managed database. The driver creates Secret lockkeeper-upstream from the DSN
-# file; nothing secret is in this manifest. Session pooling: sluice holds advisory locks and
-# LISTEN/NOTIFY per connection, which transaction pooling would break.
+# file; nothing secret is in this manifest. Session pooling: the migration holds a
+# session-level advisory lock across autocommit statements (wiring.migrate_all), which
+# transaction pooling would split across server connections.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

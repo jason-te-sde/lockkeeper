@@ -220,3 +220,11 @@ def test_the_driver_starts_the_doks_pool_before_the_application() -> None:
         d["metadata"]["name"] for d in kinds(docs, "Deployment") if not driver._is_application(d)
     }
     assert stage1 == {"mock-jira", "pgbouncer"}
+
+
+def test_every_object_renders_in_the_lockkeeper_namespace(docs: list[dict[str, Any]]) -> None:
+    # `kubectl apply -k` on its own must not put anything, PgBouncer included, in `default`.
+    for doc in docs:
+        if doc["kind"] == "Namespace":
+            continue
+        assert doc["metadata"].get("namespace") == "lockkeeper", doc["metadata"]["name"]

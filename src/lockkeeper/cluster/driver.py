@@ -91,7 +91,7 @@ class Params:
     # stays below the Jira client's 8 s timeout and far below the kernel's 20 s dispatch budget.
     e1_aim_every_s: float = 0.5
     e1_aim_wait_s: float = 10.0
-    e1_write_delay_ms: tuple[int, int] = (2000, 5000)
+    e1_write_delay_ms: tuple[int, int] = (1500, 3500)
     # E2: rolling deploys (†)
     e2_times: int = 3
     e2_tasks: int = 1200  # long enough for six rollouts; the rehearsal tunes it

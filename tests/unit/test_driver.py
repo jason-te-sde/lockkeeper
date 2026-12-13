@@ -1269,11 +1269,14 @@ def test_the_two_external_kill_phases_are_aimed_with_a_longer_write_delay(
 
 
 def test_the_aimed_write_delay_stays_below_the_write_timeouts() -> None:
+    from lockkeeper.jira.gateway import WRITE_READ_TIMEOUT_S
     from lockkeeper.wiring import EXECUTE_TIMEOUT_MS
 
     low, high = driver.PARAMS.e1_write_delay_ms
     assert 0 < low <= high
-    assert high < 8000  # the Jira client's default timeout (jira/client.py, timeout_s=8.0)
+    # The mock sends nothing until its delay ends, so the write client's read timeout bounds
+    # the whole delay; a slower write would time out instead of waiting for the kill.
+    assert high + 500 <= WRITE_READ_TIMEOUT_S * 1000
     assert high + 5000 < EXECUTE_TIMEOUT_MS  # the kernel's budget for one dispatch
 
 

@@ -27,6 +27,17 @@ class RunQueueContract:
         assert queue.claim(1001, 5000, 10) == []
         assert queue.claim(6000, 5000, 10) == [Claim("t", 1, 0)]
 
+    def test_row_reads_the_state_of_a_task_without_changing_it(self, queue: RunQueue) -> None:
+        assert queue.row("t") is None
+        queue.mark("t", 1000)
+        assert queue.row("t") == {"due_at_ms": 1000, "gen": 1, "failures": 0}
+        (c,) = queue.claim(1000, 5000, 10)
+        queue.fail(c, retry_at_ms=4000, now_ms=1000)
+        assert queue.row("t") == {"due_at_ms": 4000, "gen": 1, "failures": 1}
+        (c,) = queue.claim(4000, 5000, 10)
+        queue.finish(c, wake_at_ms=None, version=1, now_ms=4000)
+        assert queue.row("t") == {"due_at_ms": None, "gen": 1, "failures": 0}
+
     def test_finish_without_a_wake_parks_the_row(self, queue: RunQueue) -> None:
         queue.mark("t", 1000)
         (c,) = queue.claim(1000, 5000, 10)

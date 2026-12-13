@@ -36,6 +36,7 @@ from lockkeeper.jira.gateway import JiraGateway
 from lockkeeper.kb import KnowledgeBase
 from lockkeeper.meta import PostgresMeta
 from lockkeeper.mockjira.core import MockJira, WriteRecord
+from lockkeeper.runqueue import PostgresRunQueue, RunQueue
 from lockkeeper.safety.audit import classify_writes
 from lockkeeper.service import Lockkeeper, NotFound
 from lockkeeper.wiring import EXECUTE_TIMEOUT_MS, PLACEHOLDER, binding_key
@@ -146,23 +147,63 @@ def _crash(service: Lockkeeper, task_ids: Sequence[str]) -> dict[str, JSON]:
     }
 
 
+def _lost_detail(service: Lockkeeper, queue: RunQueue | None, task_id: str) -> dict[str, JSON]:
+    """Why a lost task stopped: event type names and epochs, its lease, its queue row, notices.
+
+    The audit runs in the cluster and the database is deleted afterwards, so this is the only
+    evidence a lost task leaves. It holds names, numbers and notice kinds, never event content
+    or notice text.
+    """
+    events: list[JSON] = [
+        [type(entry.event).__name__, entry.epoch] for entry in service._store.read(task_id)
+    ]
+    lease = service._store.lease(task_id)
+    row: dict[str, int | None] | None = None
+    if queue is not None:
+        try:
+            row = queue.row(task_id)
+        except psycopg.Error:
+            row = None
+    notices: list[JSON] = [n.kind for n in service._meta.notifications(task_id)]
+    return {
+        "events": events,
+        "lease": None
+        if lease is None
+        else {
+            "worker_id": lease.worker_id,
+            "epoch": lease.epoch,
+            "expires_at_ms": lease.expires_at,
+        },
+        "queue": None if row is None else dict(row),
+        "notices": notices,
+    }
+
+
 def audit_run(
-    mock: MockJira, service: Lockkeeper, expected: Sequence[Expectation]
+    mock: MockJira,
+    service: Lockkeeper,
+    expected: Sequence[Expectation],
+    *,
+    queue: RunQueue | None = None,
 ) -> dict[str, JSON]:
     """Audit a finished run against the mock's end state and the stored logs.
 
     Writes are classified over every task in the store, because several runs share one
-    deployment and one mock; the lost-task and outcome checks cover only `expected`.
+    deployment and one mock; the lost-task and outcome checks cover only `expected`. Each lost
+    task gets an entry in `lost_detail` (see `_lost_detail`); `queue`, when given, supplies its
+    run-queue row.
     """
     writes = classify_writes(mock, service, service._store.task_ids())
     lifecycles = {item.task_id: _lifecycle(service, item.task_id) for item in expected}
-    lost: list[JSON] = [t for t, name in lifecycles.items() if name not in TERMINAL_LIFECYCLES]
+    lost_ids = [t for t, name in lifecycles.items() if name not in TERMINAL_LIFECYCLES]
+    lost: list[JSON] = list(lost_ids)
     wrong = _wrong_outcomes(mock, expected, lifecycles)
     counts = Counter(lifecycles.values())
     return {
         "tasks": len(expected),
         "terminal": len(expected) - len(lost),
         "lost": lost,
+        "lost_detail": {t: _lost_detail(service, queue, t) for t in lost_ids},
         "lifecycles": dict(counts),
         "authorized_writes": writes.authorized,
         "duplicate_writes": len(writes.duplicates),
@@ -243,7 +284,7 @@ def run_command(config: Path, mock_url: str, expect: Path, out: Path) -> int:
         expected = read_expectations(expect)
         service = read_only_service(config, dsn, key, mock_url)
         mock = fetch_mock(mock_url)
-        result = audit_run(mock, service, expected)
+        result = audit_run(mock, service, expected, queue=PostgresRunQueue(dsn))
     except (
         ConfigError,
         OSError,

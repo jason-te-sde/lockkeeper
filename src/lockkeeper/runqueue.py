@@ -69,6 +69,10 @@ class RunQueue(Protocol):
         """Return the task's due time, or None when it has no row or is parked."""
         ...
 
+    def row(self, task_id: str) -> dict[str, int | None] | None:
+        """Read the task's row as `{due_at_ms, gen, failures}`, or None when it has none."""
+        ...
+
 
 @dataclass
 class _Row:
@@ -150,6 +154,14 @@ class MemoryRunQueue:
         with self._lock:
             row = self._rows.get(task_id)
             return None if row is None else row.due_at_ms
+
+    def row(self, task_id: str) -> dict[str, int | None] | None:
+        """Read the task's row as `{due_at_ms, gen, failures}`, or None when it has none."""
+        with self._lock:
+            found = self._rows.get(task_id)
+            if found is None:
+                return None
+            return {"due_at_ms": found.due_at_ms, "gen": found.gen, "failures": found.failures}
 
 
 def migrate_queue(dsn: str) -> None:
@@ -239,3 +251,14 @@ class PostgresRunQueue:
                 "SELECT due_at_ms FROM lockkeeper_runnable WHERE task_id = %s", (task_id,)
             ).fetchone()
         return None if row is None else row[0]
+
+    def row(self, task_id: str) -> dict[str, int | None] | None:
+        """Read the task's row as `{due_at_ms, gen, failures}`, or None when it has none."""
+        with psycopg.connect(self._dsn) as conn:
+            found = conn.execute(
+                "SELECT due_at_ms, gen, failures FROM lockkeeper_runnable WHERE task_id = %s",
+                (task_id,),
+            ).fetchone()
+        if found is None:
+            return None
+        return {"due_at_ms": found[0], "gen": found[1], "failures": found[2]}

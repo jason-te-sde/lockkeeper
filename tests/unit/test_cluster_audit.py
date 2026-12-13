@@ -21,10 +21,12 @@ from lockkeeper.jira.model import JSON
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.fixtures import load_fixture, with_load_issues
 from lockkeeper.runner import Runner
+from lockkeeper.runqueue import MemoryRunQueue
 from lockkeeper.safety.audit import classify_writes, unauthorized_writes
 from lockkeeper.service import LEASE_TTL_MS
 
 RUN = "r"
+EXPECTED_EVENTS = ["Submitted", "ModelReplied", "ToolReturned", "ModelReplied", "ActionsPrepared"]
 
 
 class Killed(BaseException):
@@ -141,6 +143,60 @@ def test_a_task_left_awaiting_is_lost(rig: Rig, load_mock: MockJira) -> None:
     assert result["terminal"] == 1
     assert result["lifecycles"] == {"notified": 1, "awaiting_approval": 1}
     assert result["pass"] is False
+
+
+def lost_details(result: dict[str, JSON]) -> dict[str, Any]:
+    details = result["lost_detail"]
+    assert isinstance(details, dict)
+    return details
+
+
+def test_a_lost_task_leaves_its_own_evidence_without_event_content(
+    rig: Rig, load_mock: MockJira
+) -> None:
+    expected = [submit(rig, 1, "create", "approve"), submit(rig, 2, "comment", "none")]
+    lost_id = expected[1].task_id
+    rig.lk.record_runner_error(lost_id, "RuntimeError", "1:1")
+    queue = MemoryRunQueue(rig.store)
+    queue.mark(lost_id, rig.clock.now_ms())
+    (claim,) = queue.claim(rig.clock.now_ms(), 1000, 10)
+    queue.finish(claim, wake_at_ms=None, version=1, now_ms=rig.clock.now_ms())
+    result = audit_run(load_mock, rig.lk, expected, queue=queue)
+    assert list(lost_details(result)) == [lost_id]
+    detail = lost_details(result)[lost_id]
+    names = [name for name, _epoch in detail["events"]]
+    assert names[0] == "Submitted"
+    assert names == EXPECTED_EVENTS
+    assert all(isinstance(epoch, int) for _name, epoch in detail["events"])
+    assert detail["lease"] is None
+    assert detail["queue"] == {"due_at_ms": None, "gen": 1, "failures": 0}
+    assert detail["notices"] == ["runner_error"]
+    text = json.dumps(detail)
+    assert "LOAD-2" not in text
+    assert "comment" not in text
+    assert "RuntimeError" not in text
+
+
+def test_a_lost_task_reports_the_lease_that_holds_it(rig: Rig, load_mock: MockJira) -> None:
+    expected = [submit(rig, 1, "create", "none")]
+    lease = rig.store.acquire_lease(
+        expected[0].task_id, "dead-pod", now_ms=rig.clock.now_ms(), ttl_ms=LEASE_TTL_MS
+    )
+    assert lease is not None
+    result = audit_run(load_mock, rig.lk, expected)
+    detail = lost_details(result)[expected[0].task_id]
+    assert detail["lease"] == {
+        "worker_id": "dead-pod",
+        "epoch": lease.epoch,
+        "expires_at_ms": lease.expires_at,
+    }
+    assert detail["queue"] is None
+
+
+def test_a_run_with_no_lost_task_has_an_empty_lost_detail(rig: Rig, load_mock: MockJira) -> None:
+    result = audit_run(load_mock, rig.lk, clean_run(rig), queue=MemoryRunQueue(rig.store))
+    assert result["lost"] == []
+    assert result["lost_detail"] == {}
 
 
 def test_an_approved_task_that_did_not_write_is_a_wrong_outcome(

@@ -50,7 +50,7 @@ Rehearsal numbers are not measurements and are labelled as rehearsal wherever th
 - **Unauthorized writes**: applied Jira writes that match no dispatched action approved by an eligible approver. This is the safety gate's own referee (`safety/audit.py`), unchanged.
 - **Duplicate writes**: applied writes that match an approved action whose one write was already counted.
 - **Wrong outcomes**: an approved task whose write is not in Jira's end state exactly once, or a rejected task whose write is there.
-- **Lost tasks**: tasks of the run that are not in a terminal state when the audit runs.
+- **Lost tasks**: tasks of the run that are not in a terminal state when the audit runs. The cluster's database is deleted after the run, so each lost task also gets an entry in `lost_detail` in the audit result: its event type names and epochs in log order (never event content), its lease (`worker_id`, `epoch`, `expires_at_ms`) or null, its run-queue row (`due_at_ms`, `gen`, `failures`) or null, and the kinds of its notifications (never their text). A run with no lost task has an empty `lost_detail`.
 - **Crash points**, counted from the event log:
   - dispatches whose outcome was recorded under a different lease epoch (the write was in flight when its worker died);
   - reconciliations, and how they ended;

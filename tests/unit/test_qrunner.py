@@ -11,6 +11,7 @@ from sluice.core.config import KernelConfig
 from sluice.core.model import Decision, ToolCall
 from sluice.models.base import ModelReply
 from sluice.models.scripted import ScriptedModel
+from sluice.worker.pump import LEASE_MARGIN_MS
 
 from conftest import Clock
 from direct_store import DirectWriteStore
@@ -22,6 +23,7 @@ from lockkeeper.meta import MemoryMeta
 from lockkeeper.mockjira.core import MockJira
 from lockkeeper.mockjira.faults import Fault
 from lockkeeper.qrunner import QueueRunner
+from lockkeeper.runner import RERUN_DELAY_MS, wake_at
 from lockkeeper.runqueue import Claim, MemoryRunQueue
 from lockkeeper.service import LEASE_TTL_MS, Lockkeeper
 
@@ -231,6 +233,66 @@ def test_a_task_held_by_a_dead_lease_is_taken_over_after_the_lease_expires(
     rig.clock.advance_to(lease.expires_at + 1)
     assert rig.runner.run_once() == 1
     assert rig.lifecycle(task_id) == "awaiting_approval"
+
+
+def test_a_run_that_stops_with_a_dispatched_action_is_rescheduled_not_parked(
+    make_rig: Callable[..., Rig], mock: MockJira
+) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.run_once()
+    rig.approve(task_id)
+    slowed: list[int] = []
+
+    def stall(point: str, worker: Any) -> None:
+        if point == "after_dispatch" and not slowed:
+            slowed.append(1)
+            rig.clock.advance_to(rig.clock.now_ms() + LEASE_MARGIN_MS + 1)
+
+    rig.hook = stall
+    now = rig.clock.now_ms()
+    assert rig.runner.run_once() == 1
+    assert rig.lifecycle(task_id) != "notified"
+    due = rig.queue.due_at(task_id)
+    assert due is not None
+    assert due <= rig.clock.now_ms() + RERUN_DELAY_MS
+    assert due > now
+
+    for _ in range(20):
+        if rig.lifecycle(task_id) == "notified":
+            break
+        rig.clock.advance_to(rig.queue.due_at(task_id) or rig.clock.now_ms())
+        rig.runner.run_once()
+    assert rig.lifecycle(task_id) == "notified"
+    assert len([w for w in mock.writes if w.actor == "lockkeeper" and w.applied]) == 1
+
+
+def test_a_run_that_ends_on_an_expired_unreleased_lease_is_rescheduled(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.run_once()
+    rig.approve(task_id)
+    dead = rig.store.acquire_lease(
+        task_id, "dead-pod", now_ms=rig.clock.now_ms(), ttl_ms=LEASE_TTL_MS
+    )
+    assert dead is not None
+    rig.clock.advance_to(dead.expires_at + 1)
+    state = rig.lk.state(task_id)
+    wake = wake_at(rig.lk, rig.store, rig.clock, task_id, state)
+    assert wake is not None
+    assert wake <= rig.clock.now_ms() + RERUN_DELAY_MS
+
+
+def test_a_task_awaiting_approval_is_parked_after_its_run(make_rig: Callable[..., Rig]) -> None:
+    rig = make_rig(create_plan())
+    task_id = rig.lk.submit("dana", "make a task")
+    rig.runner.run_once()
+    assert rig.lifecycle(task_id) == "awaiting_approval"
+    assert rig.queue.due_at(task_id) is None
+    rig.clock.advance_to(rig.clock.now_ms() + 10 * RERUN_DELAY_MS)
+    assert rig.runner.run_once() == 0
 
 
 def test_failures_back_off_then_retry_slowly_and_never_drop_the_row(

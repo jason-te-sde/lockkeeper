@@ -3,7 +3,8 @@
 The queue only says who should try; sluice's fenced lease still keeps two workers from running
 one task. A claim holds a row for `hold_ms`: if the worker dies, the row falls due again and
 another worker takes the task over. After a run the row is scheduled at the task's next wake-up
-(a timer or a lease expiry) or parked. A failed run is retried with a back-off and never drops
+(a timer, a lease expiry, or a short delay when the run stopped with work left and no live lease
+holds the task) or parked. A failed run is retried with a back-off and never drops
 the row.
 """
 

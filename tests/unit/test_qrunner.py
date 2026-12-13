@@ -416,3 +416,29 @@ def test_worker_id_is_written_into_the_lease(make_rig: Callable[..., Rig]) -> No
     rig.hook = peek
     rig.runner.run_once()
     assert seen == ["pod-a"]
+
+
+def test_a_second_stop_waits_no_longer_than_the_first_stops_deadline(
+    make_rig: Callable[..., Rig],
+) -> None:
+    # The worker drains once, then closing the runner stops it again: that must not wait anew.
+    rig = make_rig(create_plan(), threads=1, poll_s=0.005)
+    rig.lk.submit("dana", "make a task")
+    entered = threading.Event()
+    release = threading.Event()
+
+    def block(point: str, worker: Any) -> None:
+        if point == "before_append" and not entered.is_set():
+            entered.set()
+            assert release.wait(WAIT_S)
+
+    rig.hook = block
+    rig.runner.start()
+    try:
+        assert entered.wait(WAIT_S)
+        rig.runner.stop(timeout_s=0.05)
+        started = time.monotonic()
+        rig.runner.stop(timeout_s=WAIT_S)
+        assert time.monotonic() - started < 1.0
+    finally:
+        release.set()

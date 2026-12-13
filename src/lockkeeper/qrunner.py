@@ -55,6 +55,7 @@ class QueueRunner:
         self._cond = threading.Condition()
         self._running = 0
         self._stop = threading.Event()
+        self._deadline: float | None = None
         self._threads: list[threading.Thread] = []
 
     @property
@@ -75,17 +76,25 @@ class QueueRunner:
         if self._threads:
             raise RuntimeError("the runner is already started")
         self._stop.clear()
+        self._deadline = None
         for name, target in (("poll", self._poll_loop), ("sweep", self._sweep_loop)):
             thread = threading.Thread(target=target, name=f"lockkeeper-q{name}", daemon=True)
             self._threads.append(thread)
             thread.start()
 
     def stop(self, timeout_s: float = 25.0) -> None:
-        """Stop claiming, then wait up to `timeout_s` for the running tasks to finish."""
+        """Stop claiming, then wait up to `timeout_s` for the running tasks to finish.
+
+        A later call waits no longer than the first call's deadline: a worker drains once, and
+        closing it afterwards must not start a second wait past its grace period.
+        """
         self._stop.set()
         with self._cond:
             self._cond.notify_all()
-        deadline = time.monotonic() + timeout_s
+            deadline = time.monotonic() + timeout_s
+            if self._deadline is not None:
+                deadline = min(deadline, self._deadline)
+            self._deadline = deadline
         for thread in self._threads:
             thread.join(max(0.0, deadline - time.monotonic()))
         self._threads = [t for t in self._threads if t.is_alive()]

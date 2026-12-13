@@ -1,9 +1,11 @@
-# DOKS: no database here. The experiment driver creates the Secrets lockkeeper-db (managed
-# Postgres DSN) and lockkeeper-keys, and replaces the image string lockkeeper:dev.
+# DOKS: no database here, only PgBouncer in front of the managed one. The experiment driver
+# creates the Secrets lockkeeper-upstream (the managed database), lockkeeper-db (the pooler DSN)
+# and lockkeeper-keys, and replaces the image string lockkeeper:dev.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  - pgbouncer.yaml
 patches:
   - target:
       kind: Deployment

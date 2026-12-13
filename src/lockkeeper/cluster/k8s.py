@@ -5,6 +5,7 @@ Nothing here runs a process or sleeps, so it is all testable without a cluster.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -178,6 +179,50 @@ def secret_manifest(name: str, values: Mapping[str, str]) -> dict[str, Any]:
         "metadata": {"name": name, "namespace": NAMESPACE, "labels": labels(name)},
         "type": "Opaque",
         "stringData": dict(values),
+    }
+
+
+def pull_secret_manifest(name: str, config_json: str) -> dict[str, Any]:
+    """Render a docker-registry Secret from a Docker config JSON (`{"auths": {...}}`).
+
+    Raises ValueError, without echoing the content, when the text is not that.
+    """
+    try:
+        config = json.loads(config_json)
+    except ValueError:
+        raise ValueError("the pull secret file is not JSON with an `auths` object") from None
+    if not isinstance(config, dict) or not isinstance(config.get("auths"), dict):
+        raise ValueError("the pull secret file is not JSON with an `auths` object")
+    manifest = secret_manifest(name, {".dockerconfigjson": config_json.strip()})
+    manifest["type"] = "kubernetes.io/dockerconfigjson"
+    return manifest
+
+
+def pull_secret_values(config_json: str) -> list[str]:
+    """Return every `auth`, `password` and `identitytoken` string in a Docker config JSON."""
+    found: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("auth", "password", "identitytoken", "registrytoken") and isinstance(
+                    value, str
+                ):
+                    found.append(value)
+                else:
+                    walk(value)
+
+    walk(json.loads(config_json))
+    return found
+
+
+def service_account_manifest(name: str, pull_secret: str) -> dict[str, Any]:
+    """Render a ServiceAccount that pulls images with the named Secret."""
+    return {
+        "apiVersion": "v1",
+        "kind": "ServiceAccount",
+        "metadata": {"name": name, "namespace": NAMESPACE},
+        "imagePullSecrets": [{"name": pull_secret}],
     }
 
 

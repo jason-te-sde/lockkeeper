@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote, urlsplit
 
 import pytest
 import yaml
@@ -369,8 +370,17 @@ def test_deploy_never_writes_a_secret_value_to_steps_log(
     assert driver.main([*args, str(dsn_file), "--out", str(out)]) == 0
 
     secrets_sent = [json.loads(inp) for _, inp, _ in fake.calls if inp and '"Secret"' in inp]
-    values = [v for s in secrets_sent for v in s["stringData"].values()]
-    assert {s["metadata"]["name"] for s in secrets_sent} == {"lockkeeper-keys", "lockkeeper-db"}
+    values = [
+        v
+        for s in secrets_sent
+        if s["metadata"]["name"] != "lockkeeper-upstream"
+        for v in s["stringData"].values()
+    ]
+    assert {s["metadata"]["name"] for s in secrets_sent} == {
+        "lockkeeper-keys",
+        "lockkeeper-db",
+        "lockkeeper-upstream",
+    }
     assert len(values) == 3
     assert all(len(v) >= 32 for v in values)
     keys = next(s for s in secrets_sent if s["metadata"]["name"] == "lockkeeper-keys")
@@ -395,6 +405,157 @@ def test_deploy_never_writes_a_secret_value_to_steps_log(
         "deploy/lockkeeper-worker",
     ]
     assert all("--timeout=300s" in c for c in rollouts)
+
+
+PASSWORD = "p@ss:w/rd%41"
+MANAGED = (
+    f"postgresql://doadmin:{quote(PASSWORD, safe='')}"
+    "@db-host.example:25060/defaultdb?sslmode=require"
+)
+DOCKER_AUTH = "dXNlcjpzZWNyZXQtdG9rZW4="
+DOCKER_CONFIG = json.dumps(
+    {"auths": {"registry.digitalocean.com": {"auth": DOCKER_AUTH, "password": "tok3n-value"}}}
+)
+
+
+def deploy_doks(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    dsn: str = MANAGED,
+    pull: str | None = None,
+) -> tuple[Fake, Path]:
+    fake = install(monkeypatch, deploy_responder())
+    dsn_file = tmp_path / "dsn"
+    dsn_file.write_text(dsn + "\n")
+    out = tmp_path / "out"
+    args = [
+        "deploy",
+        "--target",
+        "doks",
+        "--image",
+        "reg/lockkeeper:1",
+        "--dsn-file",
+        str(dsn_file),
+    ]
+    if pull is not None:
+        pull_file = tmp_path / "auth.json"
+        pull_file.write_text(pull)
+        args += ["--pull-secret-file", str(pull_file)]
+    assert driver.main([*args, "--out", str(out)]) == 0
+    return fake, out
+
+
+def sent_secrets(fake: Fake) -> dict[str, dict[str, Any]]:
+    docs = [json.loads(i) for _, i, _ in fake.calls if i and '"Secret"' in i]
+    return {d["metadata"]["name"]: d for d in docs}
+
+
+def test_deploy_doks_splits_the_dsn_into_an_upstream_secret_and_a_pooler_dsn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, _ = deploy_doks(monkeypatch, tmp_path)
+    found = sent_secrets(fake)
+    assert found["lockkeeper-upstream"]["stringData"] == {
+        "host": "db-host.example",
+        "port": "25060",
+        "user": "doadmin",
+        "password": PASSWORD,
+        "dbname": "defaultdb",
+    }
+    dsn = found["lockkeeper-db"]["stringData"]["dsn"]
+    assert dsn.endswith("@pgbouncer:5432/defaultdb")
+    parts = urlsplit(dsn)
+    assert parts.scheme == "postgresql"
+    assert (unquote(parts.username or ""), unquote(parts.password or "")) == ("doadmin", PASSWORD)
+    assert (parts.hostname, parts.port, parts.path) == ("pgbouncer", 5432, "/defaultdb")
+    assert "?" not in dsn
+
+
+@pytest.mark.parametrize(
+    ("dsn", "missing"),
+    [
+        ("mysql://u:pw-secret1@h:1/d", "scheme"),
+        ("postgresql://u:pw-secret1@/d", "host"),
+        ("postgresql://:pw-secret1@h:1/d", "user"),
+        ("postgresql://u@h:1/d", "password"),
+        ("postgresql://u:pw-secret1@h:1", "database"),
+        ("postgresql://u:pw-secret1@h:1/", "database"),
+    ],
+)
+def test_deploy_doks_rejects_an_incomplete_dsn_without_echoing_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dsn: str, missing: str
+) -> None:
+    fake = install(monkeypatch, deploy_responder())
+    dsn_file = tmp_path / "dsn"
+    dsn_file.write_text(dsn)
+    ctx = driver.Ctx(tmp_path / "out")
+    with pytest.raises(driver.DriverError) as caught:
+        driver.deploy(ctx, "doks", "reg/lockkeeper:1", dsn_file, None)
+    text = str(caught.value)
+    assert missing in text
+    assert dsn not in text
+    assert "pw-secret1" not in text
+    assert not any(i and "pw-secret1" in i for _, i, _ in fake.calls)
+
+
+def test_a_pull_secret_file_creates_the_secret_and_the_service_account_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, _ = deploy_doks(monkeypatch, tmp_path, pull=DOCKER_CONFIG)
+    pull = sent_secrets(fake)["lockkeeper-pull"]
+    assert pull["type"] == "kubernetes.io/dockerconfigjson"
+    assert json.loads(pull["stringData"][".dockerconfigjson"]) == json.loads(DOCKER_CONFIG)
+    applied = [json.loads(i) if i.lstrip().startswith("{") else None for _, i, _ in fake.calls if i]
+    kinds_in_order = [d["kind"] if d else "multi" for d in applied]
+    account = next(d for d in applied if d and d["kind"] == "ServiceAccount")
+    assert account["metadata"]["name"] == "default"
+    assert account["imagePullSecrets"] == [{"name": "lockkeeper-pull"}]
+    first_stage = kinds_in_order.index("multi")
+    assert kinds_in_order.index("ServiceAccount") < first_stage
+    assert kinds_in_order.index("Secret") < first_stage
+
+
+def test_without_a_pull_secret_file_no_pull_secret_or_service_account_is_applied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, _ = deploy_doks(monkeypatch, tmp_path)
+    assert "lockkeeper-pull" not in sent_secrets(fake)
+    assert not any(i and '"ServiceAccount"' in i for _, i, _ in fake.calls)
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"auths": []}', '{"x": 1}'])
+def test_a_bad_pull_secret_file_is_rejected_without_echoing_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str
+) -> None:
+    install(monkeypatch, deploy_responder())
+    pull = tmp_path / "auth.json"
+    pull.write_text(content + "leak-canary")
+    dsn_file = tmp_path / "dsn"
+    dsn_file.write_text(MANAGED)
+    with pytest.raises(driver.DriverError) as caught:
+        driver.deploy(driver.Ctx(tmp_path / "out"), "doks", "i", dsn_file, pull)
+    assert "leak-canary" not in str(caught.value)
+    assert "auths" in str(caught.value)
+
+
+def test_no_doks_secret_value_reaches_the_log_an_argv_or_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, out = deploy_doks(monkeypatch, tmp_path, pull=DOCKER_CONFIG)
+    found = sent_secrets(fake)
+    values = {
+        MANAGED,
+        PASSWORD,
+        quote(PASSWORD, safe=""),
+        found["lockkeeper-db"]["stringData"]["dsn"],
+        DOCKER_CONFIG,
+        DOCKER_AUTH,
+        "tok3n-value",
+    }
+    for value in values:
+        assert not any(value in part for cmd, _, _ in fake.calls for part in cmd), value
+        for path in files_under(out):
+            assert value not in path.read_text(), (value, path)
 
 
 def staged_events(fake: Fake) -> list[str]:

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 
@@ -364,10 +364,75 @@ def _secret_exists(ctx: Ctx, name: str) -> bool:
     return kube(ctx, ["get", "secret", name, "-o", "name"], check=False).returncode == 0
 
 
-def deploy(ctx: Ctx, target: str, image: str, dsn_file: Path | None) -> int:
+def split_dsn(dsn: str) -> tuple[dict[str, str], str]:
+    """Split a managed-database DSN into the PgBouncer upstream values and the DSN to use.
+
+    The returned DSN points at the in-cluster pooler. Errors name what is missing, never a value.
+    """
+    parts = urlsplit(dsn)
+    try:
+        port = parts.port
+    except ValueError:
+        raise DriverError("the DSN file has an invalid port") from None
+    dbname = unquote(parts.path.removeprefix("/"))
+    present = {
+        "scheme postgresql": parts.scheme in ("postgresql", "postgres"),
+        "host": bool(parts.hostname),
+        "user": bool(parts.username),
+        "password": bool(parts.password),
+        "database name": bool(dbname),
+    }
+    missing = [what for what, ok in present.items() if not ok]
+    if missing:
+        raise DriverError("the DSN file is missing: " + ", ".join(missing))
+    assert parts.hostname
+    assert parts.username
+    assert parts.password
+    user, password = unquote(parts.username), unquote(parts.password)
+    upstream = {
+        "host": parts.hostname,
+        "port": str(port or 5432),
+        "user": user,
+        "password": password,
+        "dbname": dbname,
+    }
+    pooled = (
+        f"postgresql://{quote(user, safe='')}:{quote(password, safe='')}"
+        f"@pgbouncer:5432/{quote(dbname, safe='')}"
+    )
+    return upstream, pooled
+
+
+def deploy(
+    ctx: Ctx,
+    target: str,
+    image: str,
+    dsn_file: Path | None,
+    pull_secret_file: Path | None = None,
+) -> int:
     """Create the namespace and Secrets, apply the overlay and wait for every rollout."""
     if target == "doks" and dsn_file is None:
         raise DriverError("deploy --target doks needs --dsn-file")
+    upstream: dict[str, str] | None = None
+    pooled = ""
+    if target == "doks" and dsn_file is not None:
+        dsn = dsn_file.read_text(encoding="utf-8").strip()
+        register_secret(dsn)
+        upstream, pooled = split_dsn(dsn)
+        register_secret(upstream["password"])
+        register_secret(quote(upstream["password"], safe=""))
+        register_secret(pooled)
+    pull: dict[str, Any] | None = None
+    if target == "doks" and pull_secret_file is not None:
+        text = pull_secret_file.read_text(encoding="utf-8")
+        register_secret(text)
+        register_secret(text.strip())
+        try:
+            pull = k8s.pull_secret_manifest("lockkeeper-pull", text)
+        except ValueError as exc:
+            raise DriverError(str(exc)) from None
+        for value in k8s.pull_secret_values(text):
+            register_secret(value)
     apply(ctx, k8s.namespace_manifest())
     if _secret_exists(ctx, "lockkeeper-keys"):
         # New keys would not reach running pods and would not open old rows.
@@ -378,11 +443,14 @@ def deploy(ctx: Ctx, target: str, image: str, dsn_file: Path | None) -> int:
             register_secret(value)
         apply(ctx, k8s.secret_manifest("lockkeeper-keys", keys))
         ctx.log("secret lockkeeper-keys created")
-    if target == "doks" and dsn_file is not None:
-        dsn = dsn_file.read_text(encoding="utf-8").strip()
-        register_secret(dsn)
-        apply(ctx, k8s.secret_manifest("lockkeeper-db", {"dsn": dsn}))
-        ctx.log("secret lockkeeper-db created from the DSN file")
+    if upstream is not None:
+        apply(ctx, k8s.secret_manifest("lockkeeper-upstream", upstream))
+        apply(ctx, k8s.secret_manifest("lockkeeper-db", {"dsn": pooled}))
+        ctx.log("secrets lockkeeper-upstream and lockkeeper-db created from the DSN file")
+    if pull is not None:
+        apply(ctx, pull)
+        apply(ctx, k8s.service_account_manifest("default", "lockkeeper-pull"))
+        ctx.log("secret lockkeeper-pull created; ServiceAccount default pulls with it")
     docs = [d for d in yaml.safe_load_all(render(ctx, target, image)) if d]
     # Stage 1: everything but the application, so Postgres and PgBouncer are up before the API
     # and the workers start; a pod that starts early crashes and enters the experiment already
@@ -1534,7 +1602,15 @@ def _phase_names(name: str) -> list[str]:
     raise DriverError(f"unknown experiment {name!r}")
 
 
-def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path | None) -> int:
+def experiment(
+    ctx: Ctx,
+    name: str,
+    *,
+    target: str,
+    image: str,
+    dsn_file: Path | None,
+    pull_secret_file: Path | None = None,
+) -> int:
     """Deploy, run the named experiment with the frozen parameters and audit it.
 
     A phase that fails does not stop the next one. A failed setup or cleanup step does: the
@@ -1549,7 +1625,7 @@ def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path |
         plan.record(run_name, outcome)
 
     try:
-        deploy(ctx, target, image, dsn_file)
+        deploy(ctx, target, image, dsn_file, pull_secret_file)
         if name == "smoke":
             go(
                 "smoke",
@@ -1627,6 +1703,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target", choices=("kind", "doks"), required=True)
     p.add_argument("--image", required=True)
     p.add_argument("--dsn-file", type=Path, default=None)
+    p.add_argument("--pull-secret-file", type=Path, default=None)
     p = add("load")
     p.add_argument("--run", required=True)
     p.add_argument("--clients", type=int, required=True)
@@ -1662,6 +1739,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target", choices=("kind", "doks"), required=True)
     p.add_argument("--image", required=True)
     p.add_argument("--dsn-file", type=Path, default=None)
+    p.add_argument("--pull-secret-file", type=Path, default=None)
     return parser
 
 
@@ -1670,7 +1748,7 @@ def _dispatch(ctx: Ctx, ns: argparse.Namespace) -> int:
     if command == "fit":
         return fit(ctx, ns.target)
     if command == "deploy":
-        return deploy(ctx, ns.target, ns.image, ns.dsn_file)
+        return deploy(ctx, ns.target, ns.image, ns.dsn_file, ns.pull_secret_file)
     if command == "load":
         return load(
             ctx,
@@ -1714,7 +1792,14 @@ def _dispatch(ctx: Ctx, ns: argparse.Namespace) -> int:
     elif command == "collect":
         collect(ctx)
     elif command == "experiment":
-        return experiment(ctx, ns.name, target=ns.target, image=ns.image, dsn_file=ns.dsn_file)
+        return experiment(
+            ctx,
+            ns.name,
+            target=ns.target,
+            image=ns.image,
+            dsn_file=ns.dsn_file,
+            pull_secret_file=ns.pull_secret_file,
+        )
     return 0
 
 

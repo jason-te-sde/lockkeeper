@@ -25,8 +25,10 @@ lockkeeper's guarantees (see the [README](../README.md) and the [threat model](t
 | | Rehearsal | Measured run |
 | --- | --- | --- |
 | Cluster | kind on an M2 MacBook Air (16 GB): 1 control plane, 2 workers | DigitalOcean Kubernetes, 2 × c-4 nodes (4 dedicated vCPU, 8 GB), sfo2 |
-| PostgreSQL | `postgres:17` in the cluster behind PgBouncer (session mode) | DigitalOcean Managed PostgreSQL 17, db-s-1vcpu-2gb, same VPC, connection pool in session mode |
+| PostgreSQL | `postgres:17` in the cluster behind PgBouncer (session mode) | DigitalOcean Managed PostgreSQL 17, db-s-1vcpu-2gb, same VPC, behind the same PgBouncer as kind (session mode, a pool of 40 of the plan's 47 connections); PgBouncer reaches the database over TLS (`sslmode=require`, the certificate is not verified) |
 | Image | `lockkeeper:dev` built locally (arm64) | the same Dockerfile built for linux/amd64 |
+
+PgBouncer runs in the cluster as on kind, so both setups pool connections the same way.
 
 Rehearsal numbers are not measurements and are labelled as rehearsal wherever they appear.
 
@@ -150,11 +152,13 @@ Everything goes through `python -m lockkeeper.cluster.driver`. Each command writ
 
 ```bash
 python -m lockkeeper.cluster.driver fit --target doks --out out/
-python -m lockkeeper.cluster.driver experiment smoke --target doks --image REF --dsn-file DSN --out out/
-python -m lockkeeper.cluster.driver experiment e1 --target doks --image REF --dsn-file DSN --out out/
-python -m lockkeeper.cluster.driver experiment e2 --target doks --image REF --dsn-file DSN --out out/
-python -m lockkeeper.cluster.driver experiment e3 --target doks --image REF --dsn-file DSN --out out/
+python -m lockkeeper.cluster.driver experiment smoke --target doks --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
+python -m lockkeeper.cluster.driver experiment e1 --target doks --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
+python -m lockkeeper.cluster.driver experiment e2 --target doks --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
+python -m lockkeeper.cluster.driver experiment e3 --target doks --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
 ```
+
+`DSN` is a file holding the managed database's own connection string, `postgresql://USER:PASSWORD@HOST:PORT/DBNAME?sslmode=require`. The driver splits it into the Secret `lockkeeper-upstream`, which PgBouncer reads, and the Secret `lockkeeper-db`, whose DSN points the application at `pgbouncer:5432`. `AUTH.json` is the Docker config JSON (`{"auths": {...}}`) that DigitalOcean's container registry returns. It is optional: when given, the driver stores it as the Secret `lockkeeper-pull` and makes it the image pull secret of the `default` ServiceAccount, so the Deployments and the driver's Jobs can pull the private image. Neither file is written under `--out`.
 
 The parameters are the `PARAMS` block in `src/lockkeeper/cluster/driver.py`. Each phase directory holds `records.jsonl`, `summary.json`, `client_errors.json`, `expect.jsonl`, `audit.json`, `outcome.json`, `kills.jsonl` or `rollouts.jsonl`, and `collect/` (nodes, pods, events, restart counts and their change since the phase began, and kill-hook lines from worker logs). `experiment.json` lists every phase and marks any that did not run.
 

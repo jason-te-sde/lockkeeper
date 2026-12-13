@@ -1,0 +1,92 @@
+# In front of the managed database. The driver creates Secret lockkeeper-upstream from the DSN
+# file; nothing secret is in this manifest. Session pooling: sluice holds advisory locks and
+# LISTEN/NOTIFY per connection, which transaction pooling would break.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  labels:
+    app.kubernetes.io/name: pgbouncer
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pgbouncer
+        app.kubernetes.io/part-of: lockkeeper
+    spec:
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.26.1-p0
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-upstream
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-upstream
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-upstream
+                  key: user
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-upstream
+                  key: password
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: lockkeeper-upstream
+                  key: dbname
+            - name: SERVER_TLS_SSLMODE
+              value: require
+            - name: AUTH_TYPE
+              value: scram-sha-256
+            - name: POOL_MODE
+              value: session
+            - name: MAX_CLIENT_CONN
+              value: "500"
+            - name: DEFAULT_POOL_SIZE # the plan allows 47 backend connections; 7 left for the provider
+              value: "40"
+            - name: LISTEN_PORT
+              value: "5432"
+          ports:
+            - name: pg
+              containerPort: 5432
+          readinessProbe:
+            tcpSocket:
+              port: pg
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  labels:
+    app.kubernetes.io/name: pgbouncer
+    app.kubernetes.io/part-of: lockkeeper
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: pgbouncer
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg

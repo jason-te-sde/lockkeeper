@@ -116,7 +116,7 @@ def test_the_kind_pool_runs_in_session_mode() -> None:
 def test_no_secret_value_is_in_the_doks_overlay() -> None:
     docs = render("doks")
     assert not kinds(docs, "Secret")
-    assert not [d for d in docs if d["metadata"]["name"] in ("postgres", "pgbouncer")]
+    assert not [d for d in docs if d["metadata"]["name"] == "postgres"]
     for name in ("lockkeeper-api", "lockkeeper-worker", "mock-jira"):
         assert containers(deployment(docs, name))[0]["imagePullPolicy"] == "IfNotPresent"
     for name in ("lockkeeper-api", "lockkeeper-worker"):
@@ -180,3 +180,43 @@ def test_the_worker_keeps_the_crash_test_count_in_an_empty_dir(docs: list[dict[s
     (mount,) = [m for m in spec["containers"][0]["volumeMounts"] if m["name"] == "crash-test-state"]
     assert mount["mountPath"] == "/var/lib/lockkeeper-test"
     assert not mount.get("readOnly", False)
+
+
+def test_the_doks_pool_sits_in_front_of_the_managed_database() -> None:
+    docs = render("doks")
+    bouncer = deployment(docs, "pgbouncer")
+    env = {e["name"]: e for e in containers(bouncer)[0]["env"]}
+    for var, key in (
+        ("DB_HOST", "host"),
+        ("DB_PORT", "port"),
+        ("DB_USER", "user"),
+        ("DB_PASSWORD", "password"),
+        ("DB_NAME", "dbname"),
+    ):
+        assert "value" not in env[var], var
+        assert env[var]["valueFrom"]["secretKeyRef"] == {"name": "lockkeeper-upstream", "key": key}
+    assert env["SERVER_TLS_SSLMODE"]["value"] == "require"
+    assert env["POOL_MODE"]["value"] == "session"
+    assert env["AUTH_TYPE"]["value"] == "scram-sha-256"
+    assert int(env["MAX_CLIENT_CONN"]["value"]) == 500
+    assert int(env["DEFAULT_POOL_SIZE"]["value"]) <= 44
+    (svc,) = [s for s in kinds(docs, "Service") if s["metadata"]["name"] == "pgbouncer"]
+    assert svc["spec"]["ports"][0]["port"] == 5432
+
+
+def test_the_kind_pool_is_unchanged_by_the_doks_pool() -> None:
+    bouncer = deployment(render("kind"), "pgbouncer")
+    env = {e["name"]: e.get("value") for e in containers(bouncer)[0]["env"]}
+    assert env["DB_HOST"] == "postgres"
+    assert env["DEFAULT_POOL_SIZE"] == "50"
+    assert "SERVER_TLS_SSLMODE" not in env
+
+
+def test_the_driver_starts_the_doks_pool_before_the_application() -> None:
+    from lockkeeper.cluster import driver
+
+    docs = render("doks")
+    stage1 = {
+        d["metadata"]["name"] for d in kinds(docs, "Deployment") if not driver._is_application(d)
+    }
+    assert stage1 == {"mock-jira", "pgbouncer"}

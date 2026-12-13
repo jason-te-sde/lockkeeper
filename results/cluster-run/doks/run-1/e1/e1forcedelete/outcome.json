@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "error": null,
+  "facts": {
+    "kills": 49,
+    "kills_aimed": 48,
+    "verified_kills": 49
+  },
+  "failed_step": null,
+  "notes": [],
+  "run": "e1forcedelete"
+}

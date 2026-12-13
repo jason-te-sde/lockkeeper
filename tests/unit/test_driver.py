@@ -1019,8 +1019,8 @@ def test_e2_load_deadline_leaves_time_for_every_task_at_the_doks_rate(
     assert cluster.total_deadlines["loadgen-e2"] >= driver.Params().e2_tasks / DOKS_LOAD_RATE
 
 
-# The audit reads every task in the store. On DigitalOcean, after 5000 tasks, E2's audit took
-# 295 s, and the 240 s Job deadline killed it.
+# The audit reads every task in the store. On DigitalOcean, with about 4750 tasks stored, E2's
+# audit took 295 s, and the 240 s Job deadline killed it.
 DOKS_AUDIT_S = 295
 
 

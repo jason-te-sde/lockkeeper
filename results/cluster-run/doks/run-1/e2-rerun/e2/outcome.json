@@ -1,0 +1,13 @@
+{
+  "code": 143,
+  "error": null,
+  "facts": {
+    "lockkeeper-api_rollouts": 3,
+    "lockkeeper-worker_rollouts": 3
+  },
+  "failed_step": null,
+  "notes": [
+    "e2: audit did not pass"
+  ],
+  "run": "e2"
+}

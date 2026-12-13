@@ -235,4 +235,83 @@ Rehearsal 5 met every pass criterion with the parameters marked †, so they wer
 
 ### DigitalOcean Kubernetes
 
-(Added after the run.)
+The measured run took place on 2026-12-13 in sfo2. It used DigitalOcean Kubernetes 1.37.2 with two c-4 nodes and Managed PostgreSQL 17 (db-s-1vcpu-2gb, one node), with the scripted model throughout. The image was built from commit 653703a for linux/amd64 and pulled from a private DigitalOcean registry. The driver ran fit, smoke, E1, E2 and E3 at 653703a and the E2 rerun at 790694d; the image did not change. Everything was deleted after the run. The summaries, the per-task records, the run log and the CPU and PgBouncer samples are in `results/cluster-run/doks/run-1/`.
+
+In every phase, the audit found 0 duplicate and 0 unauthorized writes.
+
+#### Fit and smoke
+
+Each node had 3890m CPU and 6.26 GiB allocatable, of which DigitalOcean's own pods requested 512m and 582 MiB. The plan's 13 pods, with a surge pod per Deployment and the load and audit Jobs, request 3800m and 3.88 GiB in all, and fit placed them all. The smoke run finished 20 of 20 tasks, and its audit passed.
+
+#### E1: passed
+
+32 clients, 600 tasks per phase:
+
+| Phase | Kills (verified, aimed) | Interrupted dispatches | Reconciled: found / absent | Dispatched again | Tasks | Duplicate | Unauthorized | Wrong | Lost | Time to proposal p50 / p95 / p99 (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sigkill` | 12 (12, 9) | 16 | 15 / 1 | 1 | 600 / 600 | 0 | 0 | 0 | 0 | 32.6 / 41.7 / 114.8 |
+| `force-delete` | 49 (49, 48) | 16 | 12 / 4 | 4 | 600 / 600 | 0 | 0 | 0 | 0 | 31.5 / 106.3 / 114.4 |
+| `hook` | 12 self-kills, 4 per pod | 14 | 8 / 6 | 6 | 600 / 600 | 0 | 0 | 0 | 0 | 31.0 / 43.0 / 106.8 |
+
+The load generator saw 0 errors in every phase, and the highest lease epoch any task reached was 3. Each aimed kill chose a pod with 1 to 4 writes in flight. In three `sigkill` rounds no worker had a write in flight within 10 s, so the driver killed a random worker instead. The `force-delete` phase made 49 kills where kind made 19: the cap of 4 applies to each pod, every force-deleted pod is replaced by a new one, and the phase ran 1497 s instead of 532 s. The phases ran at 0.40 to 0.44 tasks/s, against 1.09 to 1.14 on kind, which is why the time to proposal is about three times kind's (see [Throughput](#throughput)).
+
+#### E2, first run: not evidence
+
+All 6 rollouts finished with exit code 0. The worker rollouts took 25.3, 20.9 and 20.9 s, the API rollouts 24.0, 23.9 and 23.8 s. The load ran at 0.48 tasks/s, though, and 1200 tasks at that rate need about 2500 s. The shared 1800 s load deadline stopped it after 933 tasks had been submitted. Fewer tasks than requested make the run not evidence, and the audit failed on what the deadline left behind:
+
+- 33 lost tasks. Each was waiting for an approval that its client had abandoned at the deadline: the last event is `ActionsPrepared`, there is no lease, and the queue row waits for a decision.
+- 8 wrong outcomes: approved tasks with no write in the mock. Each of these tasks recorded its write as committed and finished. When the mock was read again eight minutes later, each write was there exactly once. The audit took its snapshot of the mock first and read task lifecycles afterwards, and these tasks finished in between.
+
+One submit failed with a connection error, 6 s after the last API rollout finished. The load generator does not retry a submit, and its records do not say which error it was.
+
+Fixes: 66188e8 gives E2 its own 3600 s load deadline. 790694d makes the audit read lifecycles before it takes the snapshot, so a task read as finished always has its write in the snapshot, and a task still running is reported as lost. Both were written test-first. The audit runs in the cluster image, so the rerun's audit still used the old order. Its load ran to completion, so no task was in flight when the audit read.
+
+#### E2 rerun: passed
+
+All 6 rollouts finished with exit code 0. The worker rollouts took 19.7, 20.9 and 20.2 s, the API rollouts 23.8, 24.0 and 24.0 s. All 1200 tasks were submitted and finished, at 0.48 tasks/s, and the load generator saw 0 failed requests. The time to proposal was 31.6 / 37.2 / 40.0 s (p50 / p95 / p99). No dispatch was interrupted, and the highest lease epoch was 2.
+
+The driver's audit Job hit its 240 s deadline and was killed before it reported. The audit reads every task in the store, and by then the store held about 4750. The same Job was created again by hand, with the same image, arguments and expectations and a 1200 s deadline. It ran for 295 s and passed: 1200 of 1200 tasks terminal, 0 duplicate, 0 unauthorized, 0 wrong, 0 lost. Its result is `e2-rerun/e2/audit-long.json`. Fix 7e723d1 raises the driver's audit deadline to 900 s.
+
+#### E3
+
+Closed loop, scripted model:
+
+| Workers | Clients | Tasks | p50 (s) | p95 (s) | p99 (s) | Tasks/s | Client errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3 | 1 | 40 | 3.72 | 4.04 | 4.06 | 0.11 | 0 |
+| 3 | 4 | 40 | 5.28 | 9.24 | 9.26 | 0.30 | 0 |
+| 3 | 16 | 64 | 14.24 | 22.06 | 23.16 | 0.47 | 0 |
+| 3 | 64 | 256 | 63.09 | 70.93 | 73.00 | 0.48 | 0 |
+| 1 | 1 | 40 | 3.46 | 3.75 | 4.03 | 0.12 | 0 |
+| 1 | 4 | 40 | 8.95 | 9.49 | 11.73 | 0.20 | 0 |
+| 1 | 16 | 64 | 39.08 | 41.39 | 41.55 | 0.20 | 0 |
+| 1 | 64 | 256 | 162.55 | 198.63 | 217.75 | 0.06 | 206 |
+
+With 3 workers, throughput stopped rising at about 0.48 tasks/s, against 1.1 to 1.4 on kind. With 1 worker it stopped at about 0.20, against 0.6 on kind. A single client waited 3.5 to 3.7 s for a proposal, against 1.36 s on kind.
+
+The last level, 1 worker and 64 clients, overloaded the worker. Its percentiles cover the 192 tasks that reached a proposal. 50 tasks finished. The clients gave up on 127 tasks at the 300 s per-task deadline and on 79 at the level's 900 s deadline. The audit found 0 duplicate and 0 unauthorized writes, 64 unfinished tasks and 30 wrong outcomes. Of the unfinished tasks, 40 were waiting for approvals their clients had abandoned, and 24 were still researching. The 30 wrong outcomes had the same cause as in E2's first run: each task recorded its write as committed, and its write was in the mock exactly once when read again.
+
+#### Throughput
+
+The driver does not measure where the time goes. Alongside the run, each pod's cgroup CPU counters were read every 60 s, starting at 17:42Z, about 22 minutes into E1. They are in `cpu_stat.jsonl`. "Throttled" below is the share of the 100 ms scheduling periods in which a pod hit its CPU limit, for the most-throttled pod of its kind:
+
+| Window | Worker cores per pod (limit 2) | Worker throttled | API cores per pod (limit 1) | API throttled | PgBouncer cores (limit 0.5), throttled |
+| --- | --- | --- | --- | --- | --- |
+| E1, from 17:42Z | about 1.4, up to 1.97 | 85% | 0.69 to 0.73 | 44% | 0.11, 0% |
+| E2, first run | 1.43 to 1.87 | 85% | 0.58 to 0.87 | 74% | 0.12, 0% |
+| E3, 3 workers | 0.80 to 0.97 | 38% | 0.29 to 0.39 | 40% | 0.08, 0% |
+| E3, 1 worker | 1.45 | 60% | 0.48 to 0.50 | 54% | 0.08, 0% |
+| E2 rerun | 1.26 to 1.81 | 85% | 0.61 to 0.88 | 77% | 0.12, 0% |
+
+- Busy workers used about 1.4 cores each, and some reached their 2-CPU limit. In E2's first run the three workers together used 4.7 cores at 0.48 tasks/s: about 10 CPU-seconds of worker time per task, with a model that does no inference.
+- PgBouncer's own statistics, sampled each minute from 20:09Z to the end (`pgbouncer_stats.log`), showed an average wait for a server connection of 0 to 5 µs and an average query time of 0.6 to 1.5 ms. One reading taken by hand during E1 showed 0 µs and 1.6 ms.
+- The image shipped no compiled bytecode, and its site-packages is not writable by the runtime user. Every Python process therefore compiled each module it imported, including the tool server that every task run starts. In a worker pod of the measured image on a c-4 node, importing the tool server took 3.0 s of CPU (mean of 5). On the laptop's Docker VM the same import took 0.98 s from an image without bytecode and 0.63 s from one with it. Commit 7176770 compiles bytecode into the image, and CI now checks for it. Its effect on the cluster's throughput was not measured.
+
+So on c-4 under these limits, the application pods ran out of CPU, and neither the database nor the pooler was the bottleneck. Beyond the tool-server import, the part of a task that costs the CPU was not profiled.
+
+#### Limits of this run
+
+- One run, on one day, in one region, with the mock Jira and the scripted model. Pods were killed; nodes, the database and the mock were not.
+- The throughput and time-to-proposal figures hold for these CPU limits and this image. The image lacked bytecode, and the change that adds it was not measured on the cluster.
+- The CPU counters cover E1 only from 17:42Z, and they are 60 s averages.
+- The E2 rerun's audit was run by hand after the driver's Job timed out, with the same image, arguments and expectations.

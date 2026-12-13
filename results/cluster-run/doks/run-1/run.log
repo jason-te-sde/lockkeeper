@@ -1,0 +1,13 @@
+2026-12-13T17:18:17Z start; HEAD 653703a; image registry.digitalocean.com/lockkeeper-doks-1213/lockkeeper:653703a; experiments: smoke e1 e2 e3
+fit: ok (13 pods)
+2026-12-13T17:18:18Z fit exit 0
+2026-12-13T17:20:29Z experiment smoke: exit 0
+2026-12-13T17:20:29Z experiment e1: start
+2026-12-13T18:38:29Z experiment e1: exit 0
+2026-12-13T18:38:29Z experiment e2: start
+2026-12-13T19:12:17Z experiment e2: exit 1
+2026-12-13T19:12:17Z experiment e3: start
+2026-12-13T20:22:34Z experiment e3: exit 1
+2026-12-13T20:22:34Z done rc_all=1
+2026-12-13T20:22:35Z e2 rerun: start; HEAD 790694d; image registry.digitalocean.com/lockkeeper-doks-1213/lockkeeper:653703a
+2026-12-13T21:08:43Z e2 rerun: exit 143

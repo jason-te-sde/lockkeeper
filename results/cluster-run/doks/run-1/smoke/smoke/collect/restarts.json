@@ -1,0 +1,61 @@
+{
+  "delta": {
+    "audit-smoke-n4hp8": {
+      "run": 0
+    },
+    "loadgen-smoke-xjr4f": {
+      "run": 0
+    },
+    "lockkeeper-api-c78c4d4b4-2hjzt": {
+      "api": 0
+    },
+    "lockkeeper-api-c78c4d4b4-xkngf": {
+      "api": 0
+    },
+    "lockkeeper-worker-66d66d848-4bkdj": {
+      "worker": 0
+    },
+    "lockkeeper-worker-66d66d848-b8khh": {
+      "worker": 0
+    },
+    "lockkeeper-worker-66d66d848-gzvss": {
+      "worker": 0
+    },
+    "mock-jira-8b9868946-hx68r": {
+      "mock-jira": 0
+    },
+    "pgbouncer-6cc5f55697-tkwz5": {
+      "pgbouncer": 0
+    }
+  },
+  "raw": {
+    "audit-smoke-n4hp8": {
+      "run": 0
+    },
+    "loadgen-smoke-xjr4f": {
+      "run": 0
+    },
+    "lockkeeper-api-c78c4d4b4-2hjzt": {
+      "api": 0
+    },
+    "lockkeeper-api-c78c4d4b4-xkngf": {
+      "api": 0
+    },
+    "lockkeeper-worker-66d66d848-4bkdj": {
+      "worker": 0
+    },
+    "lockkeeper-worker-66d66d848-b8khh": {
+      "worker": 0
+    },
+    "lockkeeper-worker-66d66d848-gzvss": {
+      "worker": 0
+    },
+    "mock-jira-8b9868946-hx68r": {
+      "mock-jira": 0
+    },
+    "pgbouncer-6cc5f55697-tkwz5": {
+      "pgbouncer": 0
+    }
+  },
+  "total_delta": 0
+}

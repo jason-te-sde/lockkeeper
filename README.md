@@ -99,12 +99,22 @@ The model only ever sees the read tools and a plan-proposing path. A proposal be
 
 Design records: [0001 gateway, not model](docs/design/0001-gateway-not-model.md), [0002 restricted by config](docs/design/0002-restricted-by-config.md), [0003 service account in L1](docs/design/0003-service-account-in-l1.md).
 
+## Running on Kubernetes
+
+One image serves every role (API, worker, mock Jira, load generator and audit). Manifests for kind and DigitalOcean Kubernetes are in [`deploy/k8s/`](deploy/k8s/), and `python -m lockkeeper.cluster.driver` deploys, loads, kills and audits. The method, the pass criteria and every result are in [`docs/cluster-run.md`](docs/cluster-run.md).
+
+Measured on DigitalOcean Kubernetes on 2026-12-13: two c-4 nodes, Managed PostgreSQL behind PgBouncer, 3 workers and 2 API replicas, the mock Jira and a scripted model.
+
+- **Worker kills.** Three phases of 600 tasks at 32 clients. 73 worker kills in all: 12 SIGKILLs, 49 forced pod deletions and 12 self-kills at the two crash points around a write. They interrupted 46 dispatched writes. Result: 0 duplicate writes, 0 unauthorized writes, 0 lost tasks.
+- **Rolling deploys.** Three worker and three API rollouts under a 1200-task load lost no task, and the load saw no failed request. An earlier attempt, stopped by its load deadline before it was valid, saw one failed submit just after an API rollout.
+- **Throughput.** With 3 workers, the system peaked at 0.48 tasks/s; with one client, a proposal took 3.7 s (p50). The application pods were CPU-bound on these nodes. The measured image compiled its Python modules at every process start. The image now ships bytecode, but that change was not measured on the cluster.
+
 ## What L1 does not do
 
 - No real Jira site has been validated. Every test, the safety gate and the evaluation run against the mock Jira; the REST shapes come from Atlassian's API description, and the items a real site could contradict (index lag, link direction, comment read-back) are listed in the REST notes.
 - Jira is accessed with one service account (an API token), not per-user OAuth. Jira's own per-user permissions are not applied; lockkeeper's policy is the only per-person check. See [0003](docs/design/0003-service-account-in-l1.md).
 - The login is a local dev login with no password and no rate limit. The API binds to `127.0.0.1` by default.
-- No deployment and no pilot with real users. The evaluation covers five open models hosted on DigitalOcean; no closed model has been measured.
+- No production deployment and no pilot with real users. The Kubernetes run used the mock Jira and a scripted model, and it killed pods, not nodes or the database. The evaluation covers five open models hosted on DigitalOcean; no closed model has been measured.
 - `move_to_sprint` is not supported; sprint requests get an `UNSUPPORTED:` answer.
 - Two writes to the same issue in one plan make the second action stale, because the first write changes the issue. The task re-plans and the second write needs its own approval. The agent is told to combine field changes into one `update_fields`.
 - A task that keeps failing is given up on after a bounded number of attempts, but giving up is not sticky: a later enqueue of the same task starts a fresh set of 6 attempts.

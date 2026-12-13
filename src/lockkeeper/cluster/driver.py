@@ -119,7 +119,7 @@ class Params:
     verify_every_s: float = 1.0
     job_grace_s: float = 120.0  # wait this long past a Job's own deadline before giving up
     # The audit reads every task in the store, so it slows as runs add tasks: on DigitalOcean,
-    # after 5000 tasks, it took 295 s.
+    # with about 4750 tasks stored, it took 295 s.
     audit_deadline_s: float = 900.0
     load_requests: Resources = _MI256_250M
     load_limits: Resources = _MI512_1CPU

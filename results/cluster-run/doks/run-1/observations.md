@@ -23,6 +23,7 @@ The driver read the audit Job's log at 19:12:14. At 19:20:01 the event logs of t
 ```python
 import sys, json
 from lockkeeper.cluster.audit import fetch_mock, _found, Expectation
+
 mock = fetch_mock("http://mock-jira:8710")
 for raw in json.loads(sys.argv[1]):
     e = Expectation(raw["task_id"], raw["tag"], raw["kind"], raw["key"], raw["decision"])
@@ -69,6 +70,7 @@ Every task run starts a tool server (`python -m lockkeeper.mcp_server`). This sc
 
 ```python
 import resource, subprocess, sys, time
+
 N = 5
 t = time.perf_counter()
 for _ in range(N):

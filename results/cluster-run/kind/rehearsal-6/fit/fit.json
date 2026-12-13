@@ -1,0 +1,125 @@
+{
+  "excluded": {
+    "lockkeeper-control-plane": "tainted node-role.kubernetes.io/control-plane:NoSchedule"
+  },
+  "fits": true,
+  "free": {
+    "lockkeeper-worker": {
+      "cpu_m": 7900,
+      "mem_b": 8267341824
+    },
+    "lockkeeper-worker2": {
+      "cpu_m": 7900,
+      "mem_b": 8267341824
+    }
+  },
+  "needed": {
+    "cpu_m": 4300,
+    "mem_b": 4697620480
+  },
+  "nodes": {
+    "lockkeeper-worker": {
+      "allocatable": {
+        "cpu_m": 8000,
+        "mem_b": 8319770624
+      },
+      "other_pods": 2,
+      "used_by_other_pods": {
+        "cpu_m": 100,
+        "mem_b": 52428800
+      }
+    },
+    "lockkeeper-worker2": {
+      "allocatable": {
+        "cpu_m": 8000,
+        "mem_b": 8319770624
+      },
+      "other_pods": 2,
+      "used_by_other_pods": {
+        "cpu_m": 100,
+        "mem_b": 52428800
+      }
+    }
+  },
+  "placement": {
+    "job-audit": "lockkeeper-worker",
+    "job-loadgen": "lockkeeper-worker",
+    "lockkeeper-api-0": "lockkeeper-worker",
+    "lockkeeper-api-1": "lockkeeper-worker",
+    "lockkeeper-api-surge": "lockkeeper-worker",
+    "lockkeeper-worker-0": "lockkeeper-worker",
+    "lockkeeper-worker-1": "lockkeeper-worker",
+    "lockkeeper-worker-2": "lockkeeper-worker",
+    "lockkeeper-worker-surge": "lockkeeper-worker",
+    "mock-jira-0": "lockkeeper-worker",
+    "mock-jira-surge": "lockkeeper-worker",
+    "pgbouncer-0": "lockkeeper-worker",
+    "pgbouncer-surge": "lockkeeper-worker",
+    "postgres-0": "lockkeeper-worker",
+    "postgres-surge": "lockkeeper-worker"
+  },
+  "pods": {
+    "job-audit": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "job-loadgen": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-0": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-1": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-surge": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-worker-0": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-1": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-2": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-surge": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "mock-jira-0": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "mock-jira-surge": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "pgbouncer-0": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    },
+    "pgbouncer-surge": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    },
+    "postgres-0": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "postgres-surge": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    }
+  },
+  "target": "kind",
+  "unplaced": []
+}

@@ -160,4 +160,75 @@ The parameters are the `PARAMS` block in `src/lockkeeper/cluster/driver.py`. Eac
 
 ## Results
 
-(Added after the runs.)
+### Kind rehearsals
+
+These runs test the procedure, not the claims. Kind ran one control-plane node and two worker nodes, all of them containers in one Docker VM on a laptop, so its fit check and its timings say little about a real cluster. Every rehearsal used the scripted model. The summaries are in `results/cluster-run/kind/`, one directory per rehearsal. The raw cluster dumps (pod and node JSON, events, step logs) are left out, and only rehearsal 5 keeps the per-task records.
+
+In every phase of every rehearsal, the audit found 0 duplicate and 0 unauthorized writes.
+
+#### Rehearsal 3 (commit 2446d77): failed
+
+| Step | Result |
+| --- | --- |
+| fit | failed: no node was usable |
+| smoke, E2, E3 | passed |
+| E1 `sigkill` | 8 kills, none verified; 8 interrupted dispatches |
+| E1 `force-delete` | 14 verified kills; 7 interrupted dispatches, under the minimum of 10 |
+| E1 `hook` (p = 0.2, no cap) | 187 of 400 tasks submitted in 1800 s; 84 not finished at the audit, which failed |
+
+Root causes, fixed in ae64bc8 and 47d5ee4:
+
+- Fit ran before the kind workers were Ready. Fit was changed to wait for the Ready condition, which turned out to be only half the fix (see rehearsal 5).
+- The SIGKILL check waited for the container's restart count, which the kubelet raises only after the CrashLoopBackOff delay, so no kill verified within 30 s. A kill is now verified by a new container ID.
+- Each in-place crash doubles that pod's back-off, from 10 s up to 300 s. At p = 0.2 the hook kept every worker in long back-offs and starved the load. The hook now runs at p = 0.02 with at most 4 crashes per pod, and external kills are capped at 4 per pod.
+- The driver applied the application together with the database and pooler, so the API and workers crashed three times at start and entered E1 already backing off. The driver now deploys the infrastructure first.
+
+#### Rehearsal 4 (commit 2be94ca): failed
+
+| Step | Result |
+| --- | --- |
+| fit, smoke, E2, E3 | passed |
+| E1 `sigkill` | 12 verified kills; 2 interrupted dispatches: not evidence |
+| E1 `force-delete` | 20 verified kills; 10 interrupted dispatches; audit failed with 1 lost task |
+| E1 `hook` | passed: 15 interrupted dispatches, 600 of 600 tasks |
+
+The lost task was approved 1.3 s before its worker was force-deleted. The mock holds no write for it. The task stayed `committing` with one dispatch open that was never reconciled. The database was gone by the time the task was examined, so the cause was traced through the code. A sluice run stops early, with work left, when its lease is too short to dispatch, when it misses the dispatch window, or when the approval is no longer valid at dispatch. It then releases its lease and returns. Lockkeeper found no timer and no live lease to wake the task for, so the queue parked the task's row, and nothing woke it again. Fix b92f49b: a run that stops with work outstanding, other than timers and approvals, and with no live lease runs again 1 s later. The audit now records each lost task's events, lease and queue row (f2b4f99, 3de7f4b), so a later loss can be read from the run itself.
+
+Kills at random times seldom landed while a write was in flight, so `sigkill` interrupted only 2 dispatches. Kills are now aimed at a worker with a write in flight (dcc7959, c3ca8ba; see E1).
+
+#### Rehearsal 5 (commit c3ca8ba): E1, E2 and E3 passed; fit failed
+
+Fit found every node still tainted `node.kubernetes.io/not-ready`, although each one already reported Ready: Kubernetes removes that taint a few seconds after the node turns Ready, and fit waited for the Ready condition only. Rehearsal 4 had passed fit by timing. Fix ed86a83: fit also waits for the startup taints to clear. Rehearsal 6 reran fit and smoke at that commit, and both passed. Its nodes had already settled when fit first read them, so that run did not exercise the new wait; the unit tests do.
+
+E1, 32 clients, 600 tasks per phase:
+
+| Phase | Kills (verified, aimed) | Interrupted dispatches | Reconciled: found / absent | Dispatched again | Tasks | Duplicate | Unauthorized | Wrong | Lost | Time to proposal p50 / p95 / p99 (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sigkill` | 12 (12, 12) | 17 | 16 / 1 | 1 | 600 / 600 | 0 | 0 | 0 | 0 | 9.5 / 14.9 / 75.3 |
+| `force-delete` | 19 (19, 19) | 17 | 17 / 0 | 0 | 600 / 600 | 0 | 0 | 0 | 0 | 10.5 / 12.7 / 13.4 |
+| `hook` | 12 self-kills, 4 per pod | 14 | 9 / 5 | 5 | 600 / 600 | 0 | 0 | 0 | 0 | 10.9 / 15.7 / 79.6 |
+
+Every aimed kill chose a pod with 1 to 4 writes in flight. The load generator saw 0 errors in every phase. The highest lease epoch any task reached was 3. The time to proposal here includes recovery from kills and is not comparable with E3.
+
+E2: 6 of 6 rollouts finished with exit code 0. The worker rollouts took 19.2, 23.9 and 25.2 s, the API rollouts 17.3, 16.8 and 12.0 s. All 1200 tasks were submitted, the load generator saw 0 failed requests, and the audit passed: 0 duplicate, 0 unauthorized, 0 wrong, 0 lost. Two dispatches were interrupted; both were reconciled as absent and dispatched again.
+
+E3, closed loop, scripted model, 0 errors at every level:
+
+| Workers | Clients | Tasks | p50 (s) | p95 (s) | p99 (s) | Tasks/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3 | 1 | 40 | 1.36 | 1.37 | 1.39 | 0.26 |
+| 3 | 4 | 40 | 1.68 | 2.75 | 3.09 | 0.79 |
+| 3 | 16 | 64 | 4.69 | 7.89 | 8.45 | 1.36 |
+| 3 | 64 | 256 | 26.58 | 30.06 | 30.56 | 1.13 |
+| 1 | 1 | 40 | 1.36 | 1.38 | 1.64 | 0.26 |
+| 1 | 4 | 40 | 2.43 | 3.02 | 3.70 | 0.65 |
+| 1 | 16 | 64 | 11.04 | 12.39 | 13.09 | 0.66 |
+| 1 | 64 | 256 | 50.25 | 55.17 | 56.02 | 0.61 |
+
+On kind, throughput stopped rising at about 1.1 to 1.4 tasks/s with 3 workers and about 0.6 with 1. Every node shared one Docker VM, so these are not capacity figures for a real cluster.
+
+Rehearsal 5 met every pass criterion with the parameters marked †, so they were frozen unchanged for the DigitalOcean run.
+
+### DigitalOcean Kubernetes
+
+(Added after the run.)

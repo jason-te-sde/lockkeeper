@@ -1,0 +1,20 @@
+{
+  "by_lifecycle": {
+    "notified": 357,
+    "rejected": 43
+  },
+  "errors": 0,
+  "requested": 400,
+  "run": "e1forcedelete",
+  "submit_errors": 0,
+  "tasks": 400,
+  "throughput_tasks_per_s": 1.1423091179037599,
+  "ttp_s": {
+    "max": 64.2147970199585,
+    "n": 400,
+    "p50": 3.95686674118042,
+    "p95": 11.07774543762207,
+    "p99": 12.604448318481445
+  },
+  "wall_s": 350.16791316
+}

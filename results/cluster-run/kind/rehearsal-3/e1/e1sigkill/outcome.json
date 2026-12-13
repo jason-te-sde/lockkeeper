@@ -1,0 +1,14 @@
+{
+  "code": 1,
+  "error": null,
+  "facts": {
+    "kills": 8,
+    "verified_kills": 0
+  },
+  "failed_step": null,
+  "notes": [
+    "e1sigkill: chaos: no verified kills (made 8)",
+    "e1sigkill: chaos: 8 unverified kills of 8"
+  ],
+  "run": "e1sigkill"
+}

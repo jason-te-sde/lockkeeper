@@ -1,0 +1,109 @@
+{
+  "delta": {
+    "audit-e1forcedelete-v64m9": {
+      "run": 0
+    },
+    "audit-e1hook-qnckv": {
+      "run": 0
+    },
+    "audit-e1sigkill-rq5gd": {
+      "run": 0
+    },
+    "audit-smoke-ggg7t": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-6gjvn": {
+      "run": 0
+    },
+    "loadgen-e1hook-n5w4k": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-4gk6m": {
+      "run": 0
+    },
+    "loadgen-smoke-5r2ms": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-ckc4q": {
+      "api": 0
+    },
+    "lockkeeper-api-6c444c6b49-wmrql": {
+      "api": 0
+    },
+    "lockkeeper-worker-767d797db6-9psgz": {
+      "worker": 0
+    },
+    "lockkeeper-worker-798879fc4f-6txxr": {
+      "worker": 4
+    },
+    "lockkeeper-worker-798879fc4f-qfxd9": {
+      "worker": 4
+    },
+    "lockkeeper-worker-798879fc4f-rct8v": {
+      "worker": 4
+    },
+    "mock-jira-d67b6d9f-wglmm": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-hrx5n": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-vv76p": {
+      "postgres": 0
+    }
+  },
+  "raw": {
+    "audit-e1forcedelete-v64m9": {
+      "run": 0
+    },
+    "audit-e1hook-qnckv": {
+      "run": 0
+    },
+    "audit-e1sigkill-rq5gd": {
+      "run": 0
+    },
+    "audit-smoke-ggg7t": {
+      "run": 0
+    },
+    "loadgen-e1forcedelete-6gjvn": {
+      "run": 0
+    },
+    "loadgen-e1hook-n5w4k": {
+      "run": 0
+    },
+    "loadgen-e1sigkill-4gk6m": {
+      "run": 0
+    },
+    "loadgen-smoke-5r2ms": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-ckc4q": {
+      "api": 0
+    },
+    "lockkeeper-api-6c444c6b49-wmrql": {
+      "api": 0
+    },
+    "lockkeeper-worker-767d797db6-9psgz": {
+      "worker": 0
+    },
+    "lockkeeper-worker-798879fc4f-6txxr": {
+      "worker": 4
+    },
+    "lockkeeper-worker-798879fc4f-qfxd9": {
+      "worker": 4
+    },
+    "lockkeeper-worker-798879fc4f-rct8v": {
+      "worker": 4
+    },
+    "mock-jira-d67b6d9f-wglmm": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-hrx5n": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-vv76p": {
+      "postgres": 0
+    }
+  },
+  "total_delta": 12
+}

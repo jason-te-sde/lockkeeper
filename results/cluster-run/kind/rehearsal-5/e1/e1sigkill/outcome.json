@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "error": null,
+  "facts": {
+    "kills": 12,
+    "kills_aimed": 12,
+    "verified_kills": 12
+  },
+  "failed_step": null,
+  "notes": [],
+  "run": "e1sigkill"
+}

@@ -1,0 +1,95 @@
+{
+  "excluded": {
+    "lockkeeper-control-plane": "tainted node-role.kubernetes.io/control-plane:NoSchedule, node.kubernetes.io/not-ready:NoSchedule",
+    "lockkeeper-worker": "tainted node.kubernetes.io/not-ready:NoSchedule",
+    "lockkeeper-worker2": "tainted node.kubernetes.io/not-ready:NoSchedule"
+  },
+  "fits": false,
+  "free": {},
+  "needed": {
+    "cpu_m": 4300,
+    "mem_b": 4697620480
+  },
+  "nodes": {},
+  "placement": {},
+  "pods": {
+    "job-audit": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "job-loadgen": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-0": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-1": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-surge": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-worker-0": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-1": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-2": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-surge": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "mock-jira-0": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "mock-jira-surge": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "pgbouncer-0": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    },
+    "pgbouncer-surge": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    },
+    "postgres-0": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "postgres-surge": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    }
+  },
+  "target": "kind",
+  "unplaced": [
+    "lockkeeper-worker-0",
+    "lockkeeper-worker-1",
+    "lockkeeper-worker-2",
+    "lockkeeper-worker-surge",
+    "job-loadgen",
+    "lockkeeper-api-0",
+    "lockkeeper-api-1",
+    "lockkeeper-api-surge",
+    "postgres-0",
+    "postgres-surge",
+    "job-audit",
+    "mock-jira-0",
+    "mock-jira-surge",
+    "pgbouncer-0",
+    "pgbouncer-surge"
+  ]
+}

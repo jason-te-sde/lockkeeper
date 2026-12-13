@@ -1,0 +1,67 @@
+{
+  "delta": {
+    "audit-smoke-ggg7t": {
+      "run": 0
+    },
+    "loadgen-smoke-5r2ms": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-ckc4q": {
+      "api": 0
+    },
+    "lockkeeper-api-6c444c6b49-wmrql": {
+      "api": 0
+    },
+    "lockkeeper-worker-767d797db6-jvrmf": {
+      "worker": 0
+    },
+    "lockkeeper-worker-767d797db6-qdc8t": {
+      "worker": 0
+    },
+    "lockkeeper-worker-767d797db6-sjsgz": {
+      "worker": 0
+    },
+    "mock-jira-d67b6d9f-wglmm": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-hrx5n": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-vv76p": {
+      "postgres": 0
+    }
+  },
+  "raw": {
+    "audit-smoke-ggg7t": {
+      "run": 0
+    },
+    "loadgen-smoke-5r2ms": {
+      "run": 0
+    },
+    "lockkeeper-api-6c444c6b49-ckc4q": {
+      "api": 0
+    },
+    "lockkeeper-api-6c444c6b49-wmrql": {
+      "api": 0
+    },
+    "lockkeeper-worker-767d797db6-jvrmf": {
+      "worker": 0
+    },
+    "lockkeeper-worker-767d797db6-qdc8t": {
+      "worker": 0
+    },
+    "lockkeeper-worker-767d797db6-sjsgz": {
+      "worker": 0
+    },
+    "mock-jira-d67b6d9f-wglmm": {
+      "mock-jira": 0
+    },
+    "pgbouncer-5f9f558c5b-hrx5n": {
+      "pgbouncer": 0
+    },
+    "postgres-5c549b877-vv76p": {
+      "postgres": 0
+    }
+  },
+  "total_delta": 0
+}

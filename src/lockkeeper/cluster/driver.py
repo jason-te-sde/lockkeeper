@@ -88,10 +88,13 @@ class Params:
     e1_min_interrupted: int = 10
     # The two external kill phases aim at a worker with a write in flight, and slow the mock's
     # writes so that a dispatch stays open long enough to be found and hit. The longest delay
-    # stays below the Jira client's 8 s timeout and far below the kernel's 20 s dispatch budget.
+    # stays 1 s below the write client's read timeout (WRITE_READ_TIMEOUT_S, 4 s) and far below
+    # the kernel's 20 s dispatch budget.
     e1_aim_every_s: float = 0.5
     e1_aim_wait_s: float = 10.0
-    e1_write_delay_ms: tuple[int, int] = (1500, 3500)
+    e1_write_delay_ms: tuple[int, int] = (1000, 3000)
+    # The mock's write delay in deploy/k8s/base/mock-jira.yaml; a phase restores this value.
+    mock_write_delay_ms: tuple[int, int] = (300, 1500)
     # E2: rolling deploys (†)
     e2_times: int = 3
     e2_tasks: int = 1200  # long enough for six rollouts; the rehearsal tunes it
@@ -809,17 +812,26 @@ def mock_write_delay(ctx: Ctx, new: tuple[int, int] | None = None) -> tuple[int,
 
 
 def _aim(
-    ctx: Ctx, eligible: Sequence[Mapping[str, Any]], rng: random.Random
-) -> tuple[Mapping[str, Any], int]:
-    """Pick the eligible pod that has a write in flight; fall back to a random one.
+    ctx: Ctx,
+    eligible: Sequence[Mapping[str, Any]],
+    rng: random.Random,
+    *,
+    job_done: Callable[[], bool],
+    end: float,
+) -> tuple[Mapping[str, Any], int] | None:
+    """Pick the eligible pod with the most writes in flight; fall back to a random one.
 
-    Polls the mock every `e1_aim_every_s` for up to `e1_aim_wait_s`. Returns the pod and the
-    number of writes it had in flight when it was chosen (0 on the fallback).
+    Polls the mock every `e1_aim_every_s` for up to `e1_aim_wait_s`, but never past `end` (a
+    monotonic time) and never once the load is done. Ties go to the seeded rng. Returns the pod
+    and the number of writes it had in flight when it was chosen (0 on the fallback), or None
+    when the load ended or the time ran out while waiting: the round then makes no kill.
     """
     by_ip = {str(p.get("status", {}).get("podIP")): p for p in eligible}
     hits: list[tuple[Mapping[str, Any], int]] = []
 
     def found() -> bool:
+        if job_done():
+            return True
         try:
             counts = mock_inflight(ctx)
         except (subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
@@ -831,14 +843,41 @@ def _aim(
     try:
         wait_until(
             found,
-            deadline_s=PARAMS.e1_aim_wait_s,
+            deadline_s=min(PARAMS.e1_aim_wait_s, max(0.0, end - time.monotonic())),
             what="a write in flight",
             every_s=PARAMS.e1_aim_every_s,
         )
     except TimeoutError:
+        if job_done() or time.monotonic() >= end:
+            return None
         ctx.log("chaos: no eligible worker had a write in flight; killing a random one")
         return rng.choice(list(eligible)), 0
-    return rng.choice(hits)
+    if job_done():
+        return None
+    top = max(n for _pod, n in hits)
+    return rng.choice([hit for hit in hits if hit[1] == top])
+
+
+def _fresh_pod(ctx: Ctx, name: str, mode: str) -> Mapping[str, Any] | None:
+    """Read the aimed pod again, because the aim wait takes seconds; None says why to skip it.
+
+    The pod must still exist and be Ready, and for a SIGKILL have a running container.
+    """
+    proc = kube(ctx, ["get", "pod", name, "-o", "json"], check=False)
+    if proc.returncode != 0:
+        ctx.log(f"chaos: {name} is gone after the aim; skipped this round")
+        return None
+    pod: Mapping[str, Any] = json.loads(proc.stdout)
+    conds = pod.get("status", {}).get("conditions", [])
+    if pod["metadata"].get("deletionTimestamp") or not any(
+        c["type"] == "Ready" and c["status"] == "True" for c in conds
+    ):
+        ctx.log(f"chaos: {name} is not Ready after the aim; skipped this round")
+        return None
+    if mode == "sigkill" and running_container_id(pod) is None:
+        ctx.log(f"chaos: {name} has no running container after the aim; skipped this round")
+        return None
+    return pod
 
 
 def kill(ctx: Ctx, mode: str, pod: str) -> int:
@@ -905,7 +944,7 @@ class ChaosStats:
 
     kills: int = 0
     verified: int = 0
-    in_flight: int = 0  # kills aimed at a worker that had a write in flight
+    aimed: int = 0  # kills aimed at a pod that had a write in flight when it was chosen
 
     @property
     def unverified(self) -> int:
@@ -942,8 +981,11 @@ def chaos(
     The target is random among the eligible pods (Ready, a running container for a SIGKILL,
     under the per-pod cap). With `aim`, the round first waits for an eligible pod that has a
     write in flight in the mock and kills one of those; if none shows up in time it kills a
-    random eligible pod. Each kills.jsonl line records `in_flight`, the target's write count
-    when it was chosen (0 on the fallback).
+    random eligible pod. Each kills.jsonl line records `in_flight`: the writes in flight on the
+    target when the pod was chosen, not at the kill (the aim poll and the kill are two kubectl
+    exec hops apart), 0 on the fallback. The pod is read again before the kill, and the kill and
+    its verification use that read. Whether a kill interrupted a write shows only in the audit's
+    interrupted dispatches.
     """
     rng = random.Random(seed)
     end = time.monotonic() + max_s
@@ -981,7 +1023,14 @@ def chaos(
             ctx.log(f"chaos: every Ready worker is at the kill cap of {PARAMS.e1_kills_per_pod}")
             continue
         if aim:
-            pod, in_flight = _aim(ctx, eligible, rng)
+            aimed_at = _aim(ctx, eligible, rng, job_done=job_done, end=end)
+            if aimed_at is None:
+                continue
+            picked, in_flight = aimed_at
+            fresh = _fresh_pod(ctx, picked["metadata"]["name"], mode)
+            if fresh is None:
+                continue
+            pod = fresh
         else:
             pod, in_flight = rng.choice(eligible), 0
         name = pod["metadata"]["name"]
@@ -1006,10 +1055,10 @@ def chaos(
         )
         stats.kills += 1
         stats.verified += verified
-        stats.in_flight += in_flight > 0
+        stats.aimed += in_flight > 0
     ctx.log(
         f"chaos: {stats.kills} kills, {stats.verified} verified, "
-        f"{stats.in_flight} with a write in flight"
+        f"{stats.aimed} aimed at a pod with a write in flight"
     )
     return stats
 
@@ -1233,8 +1282,10 @@ def phase(
 ) -> Outcome:
     """Load, audit and collect one run; `side` (chaos, rollouts) runs while the Job runs.
 
-    With `write_delay`, the mock's write delay is read, set to it before the load and restored
-    to the value read when the load and the side task have ended, even when the phase fails.
+    With `write_delay`, the mock's write delay is set to it before the load and restored to
+    `PARAMS.mock_write_delay_ms` (the manifest default) when the load and the side task have
+    ended, even when the phase fails. A different value found at the start is logged: a driver
+    killed mid-phase leaves its aimed delay behind.
 
     A step that raises is recorded and the phase is marked failed, but the audit (when the load
     Job was created) and the collect always run. With `evidence`, too few interrupted dispatches
@@ -1251,7 +1302,7 @@ def phase(
     threads: list[threading.Thread] = []
     created = False
     step = "baseline"
-    previous_delay: tuple[int, int] | None = None
+    delay_set = False
 
     def job_done() -> bool:
         return stop.is_set() or job_finished(pctx, job)
@@ -1281,7 +1332,13 @@ def phase(
         tracker.start()
         if write_delay is not None:
             step = "write-delay"
-            previous_delay = mock_write_delay(pctx)
+            found = mock_write_delay(pctx)
+            if found != PARAMS.mock_write_delay_ms:
+                pctx.log(
+                    f"warning: the mock's write delay was {found} at the start, not the "
+                    f"manifest default {PARAMS.mock_write_delay_ms}; it is restored to the default"
+                )
+            delay_set = True
             mock_write_delay(pctx, write_delay)
         step = "counter"
         first = read_counter(ctx)
@@ -1315,9 +1372,9 @@ def phase(
             thread.join(timeout=PARAMS.rollout_s + 60)
             if thread.is_alive():
                 outcome.fold(1, f"{run_name}: side task did not stop")
-        if previous_delay is not None:
+        if delay_set:
             try:
-                mock_write_delay(pctx, previous_delay)
+                mock_write_delay(pctx, PARAMS.mock_write_delay_ms)
             except Exception as exc:
                 pctx.log(f"phase {run_name}: restoring the write delay failed: {exc!r}")
                 outcome.raised("write-delay-restore", exc)
@@ -1371,7 +1428,7 @@ def _chaos_side(modes: Sequence[str], *, aim: bool = False) -> Side:
         facts = {
             "kills": stats.kills,
             "verified_kills": stats.verified,
-            "kills_in_flight": stats.in_flight,
+            "kills_aimed": stats.aimed,
         }
         return SideResult(stats.failures(), facts)
 

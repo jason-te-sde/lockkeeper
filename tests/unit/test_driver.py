@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -571,6 +572,7 @@ class Cluster:
         self.inflight_reads = 0
         self.delay = (300, 1500)
         self.delay_puts: list[tuple[int, int]] = []
+        self.on_inflight_read: Callable[[int], None] | None = None
 
     def mock_exec(self, cmd: list[str]) -> tuple[int, str, str]:
         """Answer a `python -c` run inside the mock pod: GET or PUT of an admin route."""
@@ -579,6 +581,8 @@ class Cluster:
         url, *body = cmd[at + 3 :]
         if url.endswith("/_mock/inflight"):
             self.inflight_reads += 1
+            if self.on_inflight_read is not None:
+                self.on_inflight_read(self.inflight_reads)
             seen = self.inflight if self.inflight_reads > self.inflight_after_polls else {}
             return 0, json.dumps({"writes": seen}), ""
         assert url.endswith("/_mock/write-delay"), url
@@ -1122,7 +1126,7 @@ def test_an_aimed_kill_picks_the_pod_whose_ip_has_a_write_in_flight(
         (line,) = kill_lines(out)
         assert line["pod"] == "lockkeeper-worker-1"
         assert line["in_flight"] == 2
-        assert (stats.kills, stats.in_flight) == (1, 1)
+        assert (stats.kills, stats.aimed) == (1, 1)
 
 
 def test_an_aimed_kill_waits_for_a_write_to_appear(
@@ -1154,7 +1158,7 @@ def test_with_no_write_in_flight_the_kill_falls_back_to_a_random_pod(
     stats = aimed(tmp_path, ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"))
     lines = kill_lines(tmp_path)
     assert [x["in_flight"] for x in lines] == [0, 0]
-    assert (stats.kills, stats.in_flight) == (2, 0)
+    assert (stats.kills, stats.aimed) == (2, 0)
     assert cluster.inflight_reads >= 2
 
 
@@ -1212,6 +1216,146 @@ def test_a_pod_with_no_running_container_is_never_aimed_at_for_a_sigkill(
     assert line["in_flight"] == 0
 
 
+def test_an_aimed_kill_prefers_the_pod_with_the_most_writes_in_flight(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    for seed in (1, 2, 3):
+        cluster = Cluster()
+        cluster.inflight = {"10.0.0.0": 1, "10.0.0.1": 3, "10.0.0.2": 2}
+        cluster.complete_after_kills = 1
+        install(monkeypatch, cluster)
+        out = tmp_path / str(seed)
+        ctx = driver.Ctx(out)
+        aimed(out, ctx, seed=seed, job_done=lambda c=ctx: driver.job_finished(c, "loadgen-x"))
+        (line,) = kill_lines(out)
+        assert (line["pod"], line["in_flight"]) == ("lockkeeper-worker-1", 3)
+
+
+def test_the_job_finishing_during_the_aim_wait_leads_to_no_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(
+        driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_aim_wait_s=5.0, e1_aim_every_s=0.0)
+    )
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = aimed(tmp_path, ctx, job_done=lambda: cluster.inflight_reads >= 3)
+    assert stats.kills == 0
+    assert not any("exec" in c and "deploy/mock-jira" not in c for c in cluster.calls)
+    assert not any(c[:2] == ["delete", "pod"] for c in cluster.calls)
+
+
+def test_the_aim_wait_stops_at_the_end_of_the_chaos_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(
+        driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_aim_wait_s=60.0, e1_aim_every_s=0.0)
+    )
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    started = time.monotonic()
+    stats = driver.chaos(
+        ctx,
+        modes=["sigkill"],
+        interval=(0.0, 0.01),
+        seed=7,
+        max_s=0.2,
+        job_done=lambda: False,
+        aim=True,
+    )
+    assert time.monotonic() - started < 5.0
+    assert stats.kills == 0
+
+
+def test_a_container_that_restarted_during_the_aim_wait_is_verified_against_the_new_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.1": 2}
+    cluster.exec_effective = False  # the kill does nothing, so the new container stays
+    cluster.complete_after_kills = 1
+
+    def restart(_reads: int) -> None:
+        cluster.pods["lockkeeper-worker-1"]["cid"] = "containerd://restarted"
+
+    cluster.on_inflight_read = restart
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = aimed(tmp_path, ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"))
+    (line,) = kill_lines(tmp_path)
+    assert line["pod"] == "lockkeeper-worker-1"
+    # Against the stale id the unchanged container would look replaced and count as verified.
+    assert (line["verified"], stats.verified) == (False, 0)
+
+
+def test_a_pod_that_is_gone_after_the_aim_is_skipped_without_a_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.1": 2}
+
+    def vanish(_n: int) -> None:
+        cluster.pods.pop("lockkeeper-worker-1", None)
+
+    cluster.on_inflight_read = vanish
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = aimed(tmp_path, ctx, job_done=lambda: "skipped" in log_text(tmp_path))
+    assert stats.kills == 0
+    assert "gone" in log_text(tmp_path)
+
+
+def test_a_pod_that_is_not_ready_after_the_aim_is_skipped_without_a_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.1": 2}
+
+    def unready(_n: int) -> None:
+        cluster.pods["lockkeeper-worker-1"]["ready"] = False
+
+    cluster.on_inflight_read = unready
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = aimed(tmp_path, ctx, job_done=lambda: "skipped" in log_text(tmp_path))
+    assert stats.kills == 0
+    assert "not Ready" in log_text(tmp_path)
+
+
+def log_text(root: Path) -> str:
+    log = root / "steps.log"
+    return log.read_text() if log.exists() else ""
+
+
+def test_a_phase_warns_when_the_mock_delay_differs_from_the_manifest_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.delay = (10, 20)  # left behind by a driver that died mid-phase
+    install(monkeypatch, cluster)
+    aimed_phase(tmp_path)
+    assert cluster.delay == driver.PARAMS.mock_write_delay_ms
+    assert "write delay" in log_text(tmp_path)
+    assert "(10, 20)" in log_text(tmp_path)
+
+
+def test_the_manifest_write_delay_is_the_restore_value() -> None:
+    manifest = Path(__file__).parents[2] / "deploy/k8s/base/mock-jira.yaml"
+    args = next(
+        d["spec"]["template"]["spec"]["containers"][0]["args"]
+        for d in yaml.safe_load_all(manifest.read_text())
+        if d and d.get("kind") == "Deployment"
+    )
+    low, high = args[args.index("--write-delay-ms") + 1].split(":")
+    assert (int(low), int(high)) == driver.PARAMS.mock_write_delay_ms
+
+
 def test_a_chaos_side_reports_the_kills_that_found_a_write(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
 ) -> None:
@@ -1223,7 +1367,7 @@ def test_a_chaos_side_reports_the_kills_that_found_a_write(
     result = driver._chaos_side(["sigkill"], aim=True)(
         ctx, lambda: driver.job_finished(ctx, "loadgen-x"), driver.RestartTracker()
     )
-    assert result.facts["kills_in_flight"] == 2
+    assert result.facts["kills_aimed"] == 2
     assert result.facts["kills"] == 2
 
 
@@ -1233,7 +1377,7 @@ def aimed_phase(tmp_path: Path, **kw: Any) -> driver.Outcome:
     )
 
 
-def test_a_phase_sets_the_write_delay_and_restores_what_it_read(
+def test_a_phase_sets_the_write_delay_and_restores_the_manifest_default(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
 ) -> None:
     cluster = Cluster()
@@ -1276,7 +1420,7 @@ def test_the_aimed_write_delay_stays_below_the_write_timeouts() -> None:
     assert 0 < low <= high
     # The mock sends nothing until its delay ends, so the write client's read timeout bounds
     # the whole delay; a slower write would time out instead of waiting for the kill.
-    assert high + 500 <= WRITE_READ_TIMEOUT_S * 1000
+    assert high + 1000 <= WRITE_READ_TIMEOUT_S * 1000
     assert high + 5000 < EXECUTE_TIMEOUT_MS  # the kernel's budget for one dispatch
 
 

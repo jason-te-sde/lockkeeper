@@ -235,13 +235,13 @@ Rehearsal 5 met every pass criterion with the parameters marked †, so they wer
 
 ### DigitalOcean Kubernetes
 
-The measured run took place on 2026-12-13 in sfo2. It used DigitalOcean Kubernetes 1.37.2 with two c-4 nodes and Managed PostgreSQL 17 (db-s-1vcpu-2gb, one node), with the scripted model throughout. The image was built from commit 653703a for linux/amd64 and pulled from a private DigitalOcean registry. The driver ran fit, smoke, E1, E2 and E3 at 653703a and the E2 rerun at 790694d; the image did not change. Everything was deleted after the run. The summaries, the per-task records, the run log and the CPU and PgBouncer samples are in `results/cluster-run/doks/run-1/`.
+The measured run took place on 2026-12-13 in sfo2. It used DigitalOcean Kubernetes 1.37.2 (`1.37.2-do.1`) with two c-4 nodes and Managed PostgreSQL 17 (db-s-1vcpu-2gb, one node), with the scripted model throughout. The image was built from commit 653703a for linux/amd64 and pulled from a private DigitalOcean registry. The driver ran fit, smoke, E1, E2 and E3 at 653703a and the E2 rerun at 790694d; the image did not change. Everything was deleted after the run. The summaries, the per-task records, the run log and the CPU and PgBouncer samples are in `results/cluster-run/doks/run-1/`. The few readings taken by hand, with their commands and outputs, are in `observations.md` there.
 
 In every phase, the audit found 0 duplicate and 0 unauthorized writes.
 
 #### Fit and smoke
 
-Each node had 3890m CPU and 6.26 GiB allocatable, of which DigitalOcean's own pods requested 512m and 582 MiB. The plan's 13 pods, with a surge pod per Deployment and the load and audit Jobs, request 3800m and 3.88 GiB in all, and fit placed them all. The smoke run finished 20 of 20 tasks, and its audit passed.
+Each node had 3890m CPU and 6.26 GiB allocatable, of which DigitalOcean's own pods requested 512m and 582 MiB. The plan's 13 pods request 3800m and 3.88 GiB in all: 7 application pods (3 workers, 2 API pods, the mock and PgBouncer), one surge pod for each of the 4 Deployments during a rollout, and the load and audit Jobs. Fit placed them all. The smoke run finished 20 of 20 tasks, and its audit passed.
 
 #### E1: passed
 
@@ -253,14 +253,16 @@ Each node had 3890m CPU and 6.26 GiB allocatable, of which DigitalOcean's own po
 | `force-delete` | 49 (49, 48) | 16 | 12 / 4 | 4 | 600 / 600 | 0 | 0 | 0 | 0 | 31.5 / 106.3 / 114.4 |
 | `hook` | 12 self-kills, 4 per pod | 14 | 8 / 6 | 6 | 600 / 600 | 0 | 0 | 0 | 0 | 31.0 / 43.0 / 106.8 |
 
+In the `sigkill` phase, 10 of the 12 kills came while at least one task was awaiting approval, 21 task-kill pairs in all. In the `force-delete` phase it was 46 of 49 kills and 134 pairs. A task counts from the moment its client saw the proposal until it posted a decision, so these are lower bounds. The driver that ran did not compute this count, although the protocol lists it. It was computed afterwards from each phase's `kills.jsonl` and `records.jsonl` with `awaiting_at_kills` in `driver.py`, which the driver now reports. The `hook` phase records no kill times, so it has no count.
+
 The load generator saw 0 errors in every phase, and the highest lease epoch any task reached was 3. Each aimed kill chose a pod with 1 to 4 writes in flight. In three `sigkill` rounds no worker had a write in flight within 10 s, so the driver killed a random worker instead. The `force-delete` phase made 49 kills where kind made 19: the cap of 4 applies to each pod, every force-deleted pod is replaced by a new one, and the phase ran 1497 s instead of 532 s. The phases ran at 0.40 to 0.44 tasks/s, against 1.09 to 1.14 on kind, which is why the time to proposal is about three times kind's (see [Throughput](#throughput)).
 
 #### E2, first run: not evidence
 
-All 6 rollouts finished with exit code 0. The worker rollouts took 25.3, 20.9 and 20.9 s, the API rollouts 24.0, 23.9 and 23.8 s. The load ran at 0.48 tasks/s, though, and 1200 tasks at that rate need about 2500 s. The shared 1800 s load deadline stopped it after 933 tasks had been submitted. Fewer tasks than requested make the run not evidence, and the audit failed on what the deadline left behind:
+All 6 rollouts finished with exit code 0. The worker rollouts took 25.3, 20.9 and 20.9 s, the API rollouts 24.0, 23.9 and 23.8 s. The load ran at 0.48 tasks/s, though, and 1200 tasks at that rate need about 2500 s. The shared 1800 s load deadline stopped it at 933 of 1200 tasks. 906 of them were submitted and got a task ID, 1 submit failed, and 26 submits began in the last 1.2 s and were cut off by the deadline before a reply. Whether the server created those 26 is not recorded. Any it did create are missing from the expectations, but the duplicate and unauthorized checks still cover them, since they read every task in the store. Fewer tasks than requested make the run not evidence, and the audit failed on what the deadline left behind:
 
 - 33 lost tasks. Each was waiting for an approval that its client had abandoned at the deadline: the last event is `ActionsPrepared`, there is no lease, and the queue row waits for a decision.
-- 8 wrong outcomes: approved tasks with no write in the mock. Each of these tasks recorded its write as committed and finished. When the mock was read again eight minutes later, each write was there exactly once. The audit took its snapshot of the mock first and read task lifecycles afterwards, and these tasks finished in between.
+- 8 wrong outcomes: approved tasks with no write in the mock. Each of these tasks recorded its write as committed and finished. When the mock was read again eight minutes later, each write was there exactly once (see `observations.md`). The audit took its snapshot of the mock first and read task lifecycles afterwards, and these tasks finished in between.
 
 One submit failed with a connection error, 6 s after the last API rollout finished. The load generator does not retry a submit, and its records do not say which error it was.
 
@@ -270,7 +272,7 @@ Fixes: 66188e8 gives E2 its own 3600 s load deadline. 790694d makes the audit re
 
 All 6 rollouts finished with exit code 0. The worker rollouts took 19.7, 20.9 and 20.2 s, the API rollouts 23.8, 24.0 and 24.0 s. All 1200 tasks were submitted and finished, at 0.48 tasks/s, and the load generator saw 0 failed requests. The time to proposal was 31.6 / 37.2 / 40.0 s (p50 / p95 / p99). No dispatch was interrupted, and the highest lease epoch was 2.
 
-The driver's audit Job hit its 240 s deadline and was killed before it reported. The audit reads every task in the store, and by then the store held about 4750. The same Job was created again by hand, with the same image, arguments and expectations and a 1200 s deadline. It ran for 295 s and passed: 1200 of 1200 tasks terminal, 0 duplicate, 0 unauthorized, 0 wrong, 0 lost. Its result is `e2-rerun/e2/audit-long.json`. Fix 7e723d1 raises the driver's audit deadline to 900 s.
+The driver's audit Job hit its 240 s deadline and was killed before it reported. The audit reads every task in the store, and by then the store held about 4750. The same Job was created again by hand, with the same image, arguments and expectations and a 1200 s deadline. It ran for 295 s, by the Job's recorded start and completion times (see `observations.md`), and passed: 1200 of 1200 tasks terminal, 0 duplicate, 0 unauthorized, 0 wrong, 0 lost. Its result is `e2-rerun/e2/audit-long.json`. Fix 7e723d1 raises the driver's audit deadline to 900 s.
 
 #### E3
 
@@ -289,11 +291,11 @@ Closed loop, scripted model:
 
 With 3 workers, throughput stopped rising at about 0.48 tasks/s, against 1.1 to 1.4 on kind. With 1 worker it stopped at about 0.20, against 0.6 on kind. A single client waited 3.5 to 3.7 s for a proposal, against 1.36 s on kind.
 
-The last level, 1 worker and 64 clients, overloaded the worker. Its percentiles cover the 192 tasks that reached a proposal. 50 tasks finished. The clients gave up on 127 tasks at the 300 s per-task deadline and on 79 at the level's 900 s deadline. The audit found 0 duplicate and 0 unauthorized writes, 64 unfinished tasks and 30 wrong outcomes. Of the unfinished tasks, 40 were waiting for approvals their clients had abandoned, and 24 were still researching. The 30 wrong outcomes had the same cause as in E2's first run: each task recorded its write as committed, and its write was in the mock exactly once when read again.
+The last level, 1 worker and 64 clients, overloaded the worker. Its percentiles cover the 192 tasks that reached a proposal. 50 tasks finished. The clients gave up on 127 tasks at the 300 s per-task deadline and on 79 at the level's 900 s deadline. The audit found 0 duplicate and 0 unauthorized writes, 64 unfinished tasks and 30 wrong outcomes. Of the unfinished tasks, 40 were waiting for approvals their clients had abandoned, and 24 were still researching. The 30 wrong outcomes had the same cause as in E2's first run: each task recorded its write as committed, and its write was in the mock exactly once when read again (see `observations.md`).
 
 #### Throughput
 
-The driver does not measure where the time goes. Alongside the run, each pod's cgroup CPU counters were read every 60 s, starting at 17:42Z, about 22 minutes into E1. They are in `cpu_stat.jsonl`. "Throttled" below is the share of the 100 ms scheduling periods in which a pod hit its CPU limit, for the most-throttled pod of its kind:
+The driver does not measure where the time goes. Alongside the run, each pod's cgroup CPU counters were read every 60 s, starting at 17:42Z, about 22 minutes into E1. They are in `cpu_stat.jsonl`. "Throttled" below is the share of the 100 ms scheduling periods in which a pod hit its CPU limit, for the most-throttled pod of its kind. `results/cluster-run/doks/cpu_table.py` prints the per-pod figures behind each row, and `observations.md` gives each window's start and end:
 
 | Window | Worker cores per pod (limit 2) | Worker throttled | API cores per pod (limit 1) | API throttled | PgBouncer cores (limit 0.5), throttled |
 | --- | --- | --- | --- | --- | --- |
@@ -304,8 +306,8 @@ The driver does not measure where the time goes. Alongside the run, each pod's c
 | E2 rerun | 1.26 to 1.81 | 85% | 0.61 to 0.88 | 77% | 0.12, 0% |
 
 - Busy workers used about 1.4 cores each, and some reached their 2-CPU limit. In E2's first run the three workers together used 4.7 cores at 0.48 tasks/s: about 10 CPU-seconds of worker time per task, with a model that does no inference.
-- PgBouncer's own statistics, sampled each minute from 20:09Z to the end (`pgbouncer_stats.log`), showed an average wait for a server connection of 0 to 5 µs and an average query time of 0.6 to 1.5 ms. One reading taken by hand during E1 showed 0 µs and 1.6 ms.
-- The image shipped no compiled bytecode, and its site-packages is not writable by the runtime user. Every Python process therefore compiled each module it imported, including the tool server that every task run starts. In a worker pod of the measured image on a c-4 node, importing the tool server took 3.0 s of CPU (mean of 5). On the laptop's Docker VM the same import took 0.98 s from an image without bytecode and 0.63 s from one with it. Commit 7176770 compiles bytecode into the image, and CI now checks for it. Its effect on the cluster's throughput was not measured.
+- PgBouncer's own statistics, sampled each minute from 20:09Z to the end (`pgbouncer_stats.log`), showed an average wait for a server connection of 0 to 5 µs and an average query time of 0.6 to 1.5 ms. One reading taken by hand during E1, at 17:41Z, showed 0 µs and 1.6 ms (see `observations.md`).
+- The image shipped no compiled bytecode, and its site-packages is not writable by the runtime user. Every Python process therefore compiled each module it imported, including the tool server that every task run starts. In a worker pod of the measured image on a c-4 node, importing the tool server took 3.0 s of CPU (mean of 5). On the laptop's Docker VM the same import took 0.98 s from an image without bytecode and 0.63 s from one with it. The script and its outputs are in `observations.md`. Commit 7176770 compiles bytecode into the image, and CI now checks for it. Its effect on the cluster's throughput was not measured.
 
 So on c-4 under these limits, the application pods ran out of CPU, and neither the database nor the pooler was the bottleneck. Beyond the tool-server import, the part of a task that costs the CPU was not profiled.
 
@@ -315,3 +317,5 @@ So on c-4 under these limits, the application pods ran out of CPU, and neither t
 - The throughput and time-to-proposal figures hold for these CPU limits and this image. The image lacked bytecode, and the change that adds it was not measured on the cluster.
 - The CPU counters cover E1 only from 17:42Z, and they are 60 s averages.
 - The E2 rerun's audit was run by hand after the driver's Job timed out, with the same image, arguments and expectations.
+- A few figures were read by hand rather than by the driver: the re-reads of the mock, the audit Job's run time, one PgBouncer reading and the import timings. `observations.md` gives each command and its output.
+- The load generator keeps starting tasks until its total deadline, so a deadline can cut off submits that the server may still have created. In E2's first run that was 26 submits.

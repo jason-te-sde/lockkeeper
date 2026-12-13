@@ -85,6 +85,7 @@ jobs:
           sudo mv kind /usr/local/bin/kind
           kind version
       - run: docker build -t lockkeeper:dev .
+      - run: scripts/check_image.sh lockkeeper:dev
       - run: kind create cluster --name lockkeeper --config deploy/kind/cluster.yaml --wait 120s
       - run: kind load docker-image lockkeeper:dev --name lockkeeper
       - run: uv run python -m lockkeeper.cluster.driver experiment smoke --target kind --image lockkeeper:dev --out out/

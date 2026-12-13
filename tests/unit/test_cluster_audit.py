@@ -14,7 +14,13 @@ from test_runner import Rig
 from conftest import BASE_FIXTURE, Clock
 from lockkeeper import cli
 from lockkeeper.agent.load import LOAD_REQUEST, LoadModel, load_request
-from lockkeeper.cluster.audit import Expectation, _wrong_outcomes, audit_run, read_expectations
+from lockkeeper.cluster.audit import (
+    Expectation,
+    _lost_detail,
+    _wrong_outcomes,
+    audit_run,
+    read_expectations,
+)
 from lockkeeper.config import ConfigError, LockkeeperConfig, ProjectConfig
 from lockkeeper.jira.client import JiraClient
 from lockkeeper.jira.model import JSON
@@ -175,6 +181,43 @@ def test_a_lost_task_leaves_its_own_evidence_without_event_content(
     assert "LOAD-2" not in text
     assert "comment" not in text
     assert "RuntimeError" not in text
+
+
+class SecretError(Exception):
+    """Carries data in its message; the audit must record the type name only."""
+
+
+def _boom(*_args: Any, **_kwargs: Any) -> Any:
+    raise SecretError("LOAD-2 secret text")
+
+
+def _lost_with_failure(rig: Rig, section: str) -> dict[str, Any]:
+    expected = [submit(rig, 1, "create", "none")]
+    task_id = expected[0].task_id
+    rig.lk.record_runner_error(task_id, "RuntimeError", "1:1")
+    rig.store.acquire_lease(task_id, "dead-pod", now_ms=rig.clock.now_ms(), ttl_ms=LEASE_TTL_MS)
+    queue = MemoryRunQueue(rig.store)
+    queue.mark(task_id, rig.clock.now_ms())
+    if section == "events":
+        rig.lk._store.read = _boom  # type: ignore[method-assign]
+    elif section == "lease":
+        rig.lk._store.lease = _boom  # type: ignore[method-assign]
+    elif section == "notices":
+        rig.lk._meta.notifications = _boom  # type: ignore[method-assign]
+    else:
+        queue.row = _boom  # type: ignore[method-assign]
+    detail = _lost_detail(rig.lk, queue, task_id)
+    assert "LOAD-2" not in json.dumps(detail)
+    return dict(detail)
+
+
+@pytest.mark.parametrize("section", ["events", "lease", "queue", "notices"])
+def test_a_failing_read_marks_only_its_own_section(rig: Rig, section: str) -> None:
+    detail = _lost_with_failure(rig, section)
+    assert detail[section] == {"error": "SecretError"}
+    for other in {"events", "lease", "queue", "notices"} - {section}:
+        assert detail[other] != {"error": "SecretError"}
+        assert detail[other] not in (None, [])
 
 
 def test_a_lost_task_reports_the_lease_that_holds_it(rig: Rig, load_mock: MockJira) -> None:

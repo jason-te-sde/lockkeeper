@@ -154,29 +154,43 @@ def _lost_detail(service: Lockkeeper, queue: RunQueue | None, task_id: str) -> d
     evidence a lost task leaves. It holds names, numbers and notice kinds, never event content
     or notice text.
     """
-    events: list[JSON] = [
-        [type(entry.event).__name__, entry.epoch] for entry in service._store.read(task_id)
-    ]
-    lease = service._store.lease(task_id)
-    row: dict[str, int | None] | None = None
+    events: JSON
+    try:
+        events = [[type(e.event).__name__, e.epoch] for e in service._store.read(task_id)]
+    except Exception as exc:  # the evidence matters most when the database misbehaves
+        events = _read_failed(exc)
+    lease_json: JSON
+    try:
+        lease = service._store.lease(task_id)
+        lease_json = (
+            None
+            if lease is None
+            else {
+                "worker_id": lease.worker_id,
+                "epoch": lease.epoch,
+                "expires_at_ms": lease.expires_at,
+            }
+        )
+    except Exception as exc:
+        lease_json = _read_failed(exc)
+    queue_json: JSON = None
     if queue is not None:
         try:
             row = queue.row(task_id)
-        except psycopg.Error:
-            row = None
-    notices: list[JSON] = [n.kind for n in service._meta.notifications(task_id)]
-    return {
-        "events": events,
-        "lease": None
-        if lease is None
-        else {
-            "worker_id": lease.worker_id,
-            "epoch": lease.epoch,
-            "expires_at_ms": lease.expires_at,
-        },
-        "queue": None if row is None else dict(row),
-        "notices": notices,
-    }
+            queue_json = None if row is None else dict(row)
+        except Exception as exc:
+            queue_json = _read_failed(exc)
+    notices: JSON
+    try:
+        notices = [n.kind for n in service._meta.notifications(task_id)]
+    except Exception as exc:
+        notices = _read_failed(exc)
+    return {"events": events, "lease": lease_json, "queue": queue_json, "notices": notices}
+
+
+def _read_failed(exc: Exception) -> dict[str, JSON]:
+    """The type name only: the message of a failed read may carry data."""
+    return {"error": type(exc).__name__}
 
 
 def audit_run(

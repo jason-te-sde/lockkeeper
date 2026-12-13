@@ -538,6 +538,7 @@ class Cluster:
         self.pods: dict[str, dict[str, Any]] = {
             f"lockkeeper-worker-{n}": {
                 "uid": f"uid-{n}",
+                "ip": f"10.0.0.{n}",
                 "restarts": 0,
                 "ready": True,
                 "gen": 0,
@@ -565,6 +566,27 @@ class Cluster:
         self.tasks = 1
         self.calls: list[list[str]] = []
         self.counter = "1"
+        self.inflight: dict[str, int] = {}  # pod IP -> writes in flight in the mock
+        self.inflight_after_polls = 0  # the writes only show from this many reads on
+        self.inflight_reads = 0
+        self.delay = (300, 1500)
+        self.delay_puts: list[tuple[int, int]] = []
+
+    def mock_exec(self, cmd: list[str]) -> tuple[int, str, str]:
+        """Answer a `python -c` run inside the mock pod: GET or PUT of an admin route."""
+        at = cmd.index("python")
+        assert cmd[at + 1] == "-c"
+        url, *body = cmd[at + 3 :]
+        if url.endswith("/_mock/inflight"):
+            self.inflight_reads += 1
+            seen = self.inflight if self.inflight_reads > self.inflight_after_polls else {}
+            return 0, json.dumps({"writes": seen}), ""
+        assert url.endswith("/_mock/write-delay"), url
+        if body:
+            sent = json.loads(body[0])
+            self.delay = (sent["min_ms"], sent["max_ms"])
+            self.delay_puts.append(self.delay)
+        return 0, json.dumps({"min_ms": self.delay[0], "max_ms": self.delay[1]}), ""
 
     def container_status(self, info: dict[str, Any]) -> dict[str, Any]:
         status: dict[str, Any] = {"name": "worker", "restartCount": info["restarts"]}
@@ -593,6 +615,7 @@ class Cluster:
             },
             "spec": {"nodeName": "node-0"},
             "status": {
+                "podIP": info["ip"],
                 "conditions": [{"type": "Ready", "status": "True" if info["ready"] else "False"}],
                 "containerStatuses": [self.container_status(info)],
             },
@@ -681,6 +704,8 @@ class Cluster:
                 return 1, "", "scale refused"
             self.replicas = n
             return 0, "", ""
+        if "exec" in cmd and "deploy/mock-jira" in cmd:
+            return self.mock_exec(cmd)
         if "exec" in cmd:
             self.kills += 1
             name = cmd[cmd.index("exec") + 1]
@@ -849,7 +874,7 @@ def test_e3_scales_back_and_stops_after_a_failed_scale(
 
 
 def test_e1_runs_every_phase_and_always_clears_the_hooks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
 ) -> None:
     cluster = Cluster()
     cluster.fail_job_apply_for = "e1hook"
@@ -1055,6 +1080,201 @@ def test_the_per_pod_cap_applies_in_force_delete_mode_too(
         job_done=lambda: capped(tmp_path),
     )
     assert stats.kills == 3
+
+
+def aimed(tmp_path: Path, ctx: driver.Ctx, mode: str = "sigkill", **kw: Any) -> driver.ChaosStats:
+    return driver.chaos(
+        ctx,
+        modes=[mode],
+        interval=(0.0, 0.01),
+        seed=kw.pop("seed", 7),
+        max_s=30.0,
+        job_done=kw.pop("job_done"),
+        aim=True,
+    )
+
+
+def kill_lines(tmp_path: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in (tmp_path / "kills.jsonl").read_text().splitlines()]
+
+
+@pytest.fixture
+def quick_aim(monkeypatch: pytest.MonkeyPatch, fast: None) -> None:
+    import dataclasses
+
+    params = dataclasses.replace(driver.PARAMS, e1_aim_every_s=0.0, e1_aim_wait_s=0.02)
+    monkeypatch.setattr(driver, "PARAMS", params)
+
+
+def test_an_aimed_kill_picks_the_pod_whose_ip_has_a_write_in_flight(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    for seed in (1, 2, 3):
+        cluster = Cluster()
+        cluster.inflight = {"10.0.0.1": 2}
+        cluster.complete_after_kills = 1
+        install(monkeypatch, cluster)
+        out = tmp_path / str(seed)
+        ctx = driver.Ctx(out)
+        stats = aimed(
+            out, ctx, seed=seed, job_done=lambda c=ctx: driver.job_finished(c, "loadgen-x")
+        )
+        (line,) = kill_lines(out)
+        assert line["pod"] == "lockkeeper-worker-1"
+        assert line["in_flight"] == 2
+        assert (stats.kills, stats.in_flight) == (1, 1)
+
+
+def test_an_aimed_kill_waits_for_a_write_to_appear(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    import dataclasses
+
+    params = dataclasses.replace(driver.PARAMS, e1_aim_wait_s=5.0)
+    monkeypatch.setattr(driver, "PARAMS", params)
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.2": 1}
+    cluster.inflight_after_polls = 3
+    cluster.complete_after_kills = 1
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    aimed(tmp_path, ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"))
+    (line,) = kill_lines(tmp_path)
+    assert (line["pod"], line["in_flight"]) == ("lockkeeper-worker-2", 1)
+    assert cluster.inflight_reads == 4
+
+
+def test_with_no_write_in_flight_the_kill_falls_back_to_a_random_pod(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_kills = 2
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    stats = aimed(tmp_path, ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"))
+    lines = kill_lines(tmp_path)
+    assert [x["in_flight"] for x in lines] == [0, 0]
+    assert (stats.kills, stats.in_flight) == (2, 0)
+    assert cluster.inflight_reads >= 2
+
+
+def test_an_aimed_phase_without_aim_never_reads_the_mock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.1": 1}
+    cluster.complete_after_kills = 1
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    driver.chaos(
+        ctx,
+        job_done=lambda: driver.job_finished(ctx, "loadgen-x"),
+        **chaos_args(tmp_path),
+    )
+    assert cluster.inflight_reads == 0
+    assert kill_lines(tmp_path)[0]["in_flight"] == 0
+
+
+def test_a_pod_at_the_cap_is_never_aimed_at(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr(driver, "PARAMS", dataclasses.replace(driver.PARAMS, e1_kills_per_pod=1))
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.0": 3}
+    cluster.delete_effective = False  # the pods keep their names, so the cap binds
+    cluster.complete_after_kills = 2
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    aimed(
+        tmp_path, ctx, mode="force-delete", job_done=lambda: driver.job_finished(ctx, "loadgen-x")
+    )
+    lines = kill_lines(tmp_path)
+    assert (lines[0]["pod"], lines[0]["in_flight"]) == ("lockkeeper-worker-0", 3)
+    assert lines[1]["pod"] != "lockkeeper-worker-0"
+    assert lines[1]["in_flight"] == 0
+
+
+def test_a_pod_with_no_running_container_is_never_aimed_at_for_a_sigkill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.pods["lockkeeper-worker-0"]["waiting"] = True
+    cluster.pods["lockkeeper-worker-0"]["last"] = cluster.pods["lockkeeper-worker-0"]["cid"]
+    cluster.inflight = {"10.0.0.0": 3}
+    cluster.complete_after_kills = 1
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    aimed(tmp_path, ctx, job_done=lambda: driver.job_finished(ctx, "loadgen-x"))
+    (line,) = kill_lines(tmp_path)
+    assert line["pod"] != "lockkeeper-worker-0"
+    assert line["in_flight"] == 0
+
+
+def test_a_chaos_side_reports_the_kills_that_found_a_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.inflight = {"10.0.0.1": 1}
+    cluster.complete_after_kills = 2
+    install(monkeypatch, cluster)
+    ctx = driver.Ctx(tmp_path)
+    result = driver._chaos_side(["sigkill"], aim=True)(
+        ctx, lambda: driver.job_finished(ctx, "loadgen-x"), driver.RestartTracker()
+    )
+    assert result.facts["kills_in_flight"] == 2
+    assert result.facts["kills"] == 2
+
+
+def aimed_phase(tmp_path: Path, **kw: Any) -> driver.Outcome:
+    return driver.phase(
+        driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60, write_delay=(2000, 5000), **kw
+    )
+
+
+def test_a_phase_sets_the_write_delay_and_restores_what_it_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    install(monkeypatch, cluster)
+    aimed_phase(tmp_path)
+    assert cluster.delay_puts == [(2000, 5000), (300, 1500)]
+    assert cluster.delay == (300, 1500)
+
+
+def test_a_failing_phase_still_restores_the_write_delay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast: None
+) -> None:
+    cluster = Cluster()
+    cluster.fail_job_apply_for = "r"
+    install(monkeypatch, cluster)
+    out = aimed_phase(tmp_path)
+    assert out.code != 0
+    assert cluster.delay_puts == [(2000, 5000), (300, 1500)]
+
+
+def test_the_two_external_kill_phases_are_aimed_with_a_longer_write_delay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, quick_aim: None
+) -> None:
+    cluster = Cluster()
+    cluster.complete_after_polls = 40
+    install(monkeypatch, cluster)
+    driver.experiment(
+        driver.Ctx(tmp_path), "e1", target="kind", image="lockkeeper:dev", dsn_file=None
+    )
+    delay = driver.PARAMS.e1_write_delay_ms
+    assert cluster.delay_puts == [delay, (300, 1500), delay, (300, 1500)]
+    assert cluster.inflight_reads > 0
+
+
+def test_the_aimed_write_delay_stays_below_the_write_timeouts() -> None:
+    from lockkeeper.wiring import EXECUTE_TIMEOUT_MS
+
+    low, high = driver.PARAMS.e1_write_delay_ms
+    assert 0 < low <= high
+    assert high < 8000  # the Jira client's default timeout (jira/client.py, timeout_s=8.0)
+    assert high + 5000 < EXECUTE_TIMEOUT_MS  # the kernel's budget for one dispatch
 
 
 def test_a_chaos_phase_with_no_verified_kill_fails(

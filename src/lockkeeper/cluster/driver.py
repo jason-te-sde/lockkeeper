@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -85,6 +86,12 @@ class Params:
     e1_hook_max_per_pod: int = 4
     e1_hook_points: str = "after_dispatch,after_execute"
     e1_min_interrupted: int = 10
+    # The two external kill phases aim at a worker with a write in flight, and slow the mock's
+    # writes so that a dispatch stays open long enough to be found and hit. The longest delay
+    # stays below the Jira client's 8 s timeout and far below the kernel's 20 s dispatch budget.
+    e1_aim_every_s: float = 0.5
+    e1_aim_wait_s: float = 10.0
+    e1_write_delay_ms: tuple[int, int] = (2000, 5000)
     # E2: rolling deploys (†)
     e2_times: int = 3
     e2_tasks: int = 1200  # long enough for six rollouts; the rehearsal tunes it
@@ -754,6 +761,86 @@ def terminated_record(pod: Mapping[str, Any], container_id: str) -> Mapping[str,
     return None
 
 
+MOCK_DEPLOYMENT = "deploy/mock-jira"
+MOCK_CONTAINER = "mock-jira"
+_MOCK_CALL = (
+    "import sys, urllib.request as u;"
+    "r = u.Request(sys.argv[1], data=sys.argv[2].encode() if len(sys.argv) > 2 else None,"
+    " method='PUT' if len(sys.argv) > 2 else 'GET',"
+    " headers={'Content-Type': 'application/json'});"
+    "print(u.urlopen(r, timeout=10).read().decode())"
+)
+
+
+def mock_admin(ctx: Ctx, route: str, body: Mapping[str, Any] | None = None) -> Any:
+    """GET (or, with `body`, PUT) a `/_mock/` route from inside the mock pod; return the JSON.
+
+    The mock has no public route, so the call runs a short `python -c` in the mock container
+    against its own port. kubectl's timeout bounds it.
+    """
+    port = urlsplit(PARAMS.mock_url).port or 80
+    cmd = [
+        "exec",
+        MOCK_DEPLOYMENT,
+        "-c",
+        MOCK_CONTAINER,
+        "--",
+        "python",
+        "-c",
+        _MOCK_CALL,
+        f"http://127.0.0.1:{port}/_mock/{route}",
+    ]
+    if body is not None:
+        cmd.append(json.dumps(body))
+    return json.loads(kube(ctx, cmd, timeout_s=PARAMS.kubectl_s).stdout)
+
+
+def mock_inflight(ctx: Ctx) -> dict[str, int]:
+    """Return how many writes each client host has inside the mock's write delay now."""
+    writes = mock_admin(ctx, "inflight")["writes"]
+    return {str(host): int(count) for host, count in writes.items()}
+
+
+def mock_write_delay(ctx: Ctx, new: tuple[int, int] | None = None) -> tuple[int, int]:
+    """Read the mock's write delay in ms, or set it to `new`; return the value now in force."""
+    body = None if new is None else {"min_ms": new[0], "max_ms": new[1]}
+    got = mock_admin(ctx, "write-delay", body)
+    return int(got["min_ms"]), int(got["max_ms"])
+
+
+def _aim(
+    ctx: Ctx, eligible: Sequence[Mapping[str, Any]], rng: random.Random
+) -> tuple[Mapping[str, Any], int]:
+    """Pick the eligible pod that has a write in flight; fall back to a random one.
+
+    Polls the mock every `e1_aim_every_s` for up to `e1_aim_wait_s`. Returns the pod and the
+    number of writes it had in flight when it was chosen (0 on the fallback).
+    """
+    by_ip = {str(p.get("status", {}).get("podIP")): p for p in eligible}
+    hits: list[tuple[Mapping[str, Any], int]] = []
+
+    def found() -> bool:
+        try:
+            counts = mock_inflight(ctx)
+        except (subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            ctx.log(f"chaos: could not read the mock's writes in flight: {exc!r}")
+            return False
+        hits[:] = [(by_ip[ip], n) for ip, n in sorted(counts.items()) if ip in by_ip and n > 0]
+        return bool(hits)
+
+    try:
+        wait_until(
+            found,
+            deadline_s=PARAMS.e1_aim_wait_s,
+            what="a write in flight",
+            every_s=PARAMS.e1_aim_every_s,
+        )
+    except TimeoutError:
+        ctx.log("chaos: no eligible worker had a write in flight; killing a random one")
+        return rng.choice(list(eligible)), 0
+    return rng.choice(hits)
+
+
 def kill(ctx: Ctx, mode: str, pod: str) -> int:
     """Kill one pod the way `mode` says; returns kubectl's exit code (not trusted as proof)."""
     if mode == "sigkill":
@@ -818,6 +905,7 @@ class ChaosStats:
 
     kills: int = 0
     verified: int = 0
+    in_flight: int = 0  # kills aimed at a worker that had a write in flight
 
     @property
     def unverified(self) -> int:
@@ -847,8 +935,16 @@ def chaos(
     seed: int,
     max_s: float,
     tracker: RestartTracker | None = None,
+    aim: bool = False,
 ) -> ChaosStats:
-    """Kill a random Ready worker every `interval` seconds until the Job ends, and verify each."""
+    """Kill a Ready worker every `interval` seconds until the Job ends, and verify each.
+
+    The target is random among the eligible pods (Ready, a running container for a SIGKILL,
+    under the per-pod cap). With `aim`, the round first waits for an eligible pod that has a
+    write in flight in the mock and kills one of those; if none shows up in time it kills a
+    random eligible pod. Each kills.jsonl line records `in_flight`, the target's write count
+    when it was chosen (0 on the fallback).
+    """
     rng = random.Random(seed)
     end = time.monotonic() + max_s
     stats = ChaosStats()
@@ -884,7 +980,10 @@ def chaos(
         if not eligible:
             ctx.log(f"chaos: every Ready worker is at the kill cap of {PARAMS.e1_kills_per_pod}")
             continue
-        pod = rng.choice(eligible)
+        if aim:
+            pod, in_flight = _aim(ctx, eligible, rng)
+        else:
+            pod, in_flight = rng.choice(eligible), 0
         name = pod["metadata"]["name"]
         container_id = running_container_id(pod)
         rc = kill(ctx, mode, name)
@@ -902,11 +1001,16 @@ def chaos(
                 "rc": rc,
                 "verified": verified,
                 "exit_code": exit_code,
+                "in_flight": in_flight,
             },
         )
         stats.kills += 1
         stats.verified += verified
-    ctx.log(f"chaos: {stats.kills} kills, {stats.verified} verified")
+        stats.in_flight += in_flight > 0
+    ctx.log(
+        f"chaos: {stats.kills} kills, {stats.verified} verified, "
+        f"{stats.in_flight} with a write in flight"
+    )
     return stats
 
 
@@ -1125,8 +1229,12 @@ def phase(
     approve_delay: str = PARAMS.approve_delay,
     side: Side | None = None,
     evidence: bool = False,
+    write_delay: tuple[int, int] | None = None,
 ) -> Outcome:
     """Load, audit and collect one run; `side` (chaos, rollouts) runs while the Job runs.
+
+    With `write_delay`, the mock's write delay is read, set to it before the load and restored
+    to the value read when the load and the side task have ended, even when the phase fails.
 
     A step that raises is recorded and the phase is marked failed, but the audit (when the load
     Job was created) and the collect always run. With `evidence`, too few interrupted dispatches
@@ -1143,6 +1251,7 @@ def phase(
     threads: list[threading.Thread] = []
     created = False
     step = "baseline"
+    previous_delay: tuple[int, int] | None = None
 
     def job_done() -> bool:
         return stop.is_set() or job_finished(pctx, job)
@@ -1170,6 +1279,10 @@ def phase(
     try:
         observe_pods(pctx, tracker)
         tracker.start()
+        if write_delay is not None:
+            step = "write-delay"
+            previous_delay = mock_write_delay(pctx)
+            mock_write_delay(pctx, write_delay)
         step = "counter"
         first = read_counter(ctx)
         if first + tasks - 1 > PARAMS.mock_issues:
@@ -1202,6 +1315,12 @@ def phase(
             thread.join(timeout=PARAMS.rollout_s + 60)
             if thread.is_alive():
                 outcome.fold(1, f"{run_name}: side task did not stop")
+        if previous_delay is not None:
+            try:
+                mock_write_delay(pctx, previous_delay)
+            except Exception as exc:
+                pctx.log(f"phase {run_name}: restoring the write delay failed: {exc!r}")
+                outcome.raised("write-delay-restore", exc)
     for side_error in errors:
         outcome.raised("side", side_error)
     for result in results:
@@ -1237,7 +1356,7 @@ def phase(
     return outcome
 
 
-def _chaos_side(modes: Sequence[str]) -> Side:
+def _chaos_side(modes: Sequence[str], *, aim: bool = False) -> Side:
     def side(ctx: Ctx, job_done: Callable[[], bool], tracker: RestartTracker) -> SideResult:
         stats = chaos(
             ctx,
@@ -1247,8 +1366,13 @@ def _chaos_side(modes: Sequence[str]) -> Side:
             seed=PARAMS.seed,
             max_s=PARAMS.deadline_s + PARAMS.job_grace_s,
             tracker=tracker,
+            aim=aim,
         )
-        facts = {"kills": stats.kills, "verified_kills": stats.verified}
+        facts = {
+            "kills": stats.kills,
+            "verified_kills": stats.verified,
+            "kills_in_flight": stats.in_flight,
+        }
         return SideResult(stats.failures(), facts)
 
     return side
@@ -1378,7 +1502,8 @@ def experiment(ctx: Ctx, name: str, *, target: str, image: str, dsn_file: Path |
                     evidence=True,
                     clients=p.e1_clients,
                     tasks=p.e1_tasks,
-                    side=_chaos_side([mode]),
+                    side=_chaos_side([mode], aim=True),
+                    write_delay=p.e1_write_delay_ms,
                 )
             try:
                 set_hooks(ctx, p.e1_hook_p, p.e1_hook_points, p.e1_hook_max_per_pod)

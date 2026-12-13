@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import random
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import httpx
 import pytest
@@ -104,3 +105,82 @@ def test_reads_are_not_delayed(live: tuple[_Live, WriteDelay]) -> None:
     )
     assert resp.status_code == 200
     assert time.monotonic() - start < 0.2
+
+
+class _Gate:
+    """A sleep the test controls: every sleeper waits until `open` is set."""
+
+    def __init__(self) -> None:
+        self.open = asyncio.Event()
+        self.sleeping = 0
+
+    async def sleep(self, _seconds: float) -> None:
+        self.sleeping += 1
+        await self.open.wait()
+
+
+async def _until(predicate: Callable[[], bool]) -> None:
+    for _ in range(500):
+        if predicate():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("timed out")
+
+
+async def _inflight(client: httpx.AsyncClient) -> dict[str, int]:
+    body = (await client.get("/_mock/inflight")).json()
+    writes: dict[str, int] = body["writes"]
+    return writes
+
+
+def _client(mock: MockJira, gate: _Gate, host: str = "10.1.2.3") -> httpx.AsyncClient:
+    app = server_app(mock, WriteDelay(1, 1, random.Random(1)), sleep=gate.sleep)
+    transport = httpx.ASGITransport(app=app, client=(host, 4000))
+    return httpx.AsyncClient(transport=transport, base_url="http://mock")
+
+
+def test_a_write_in_its_delay_shows_under_its_host_until_it_is_answered(mock: MockJira) -> None:
+    async def scenario() -> None:
+        gate = _Gate()
+        async with _client(mock, gate) as client:
+            assert await _inflight(client) == {}
+            post = asyncio.create_task(client.post("/rest/api/3/issue", json=CREATE))
+            await _until(lambda: gate.sleeping == 1)
+            assert await _inflight(client) == {"10.1.2.3": 1}
+            gate.open.set()
+            assert (await post).status_code == 201
+            assert await _inflight(client) == {}
+
+    asyncio.run(scenario())
+
+
+def test_a_write_that_is_cancelled_in_its_delay_stops_counting(mock: MockJira) -> None:
+    async def scenario() -> None:
+        gate = _Gate()
+        async with _client(mock, gate) as client:
+            post = asyncio.create_task(client.post("/rest/api/3/issue", json=CREATE))
+            await _until(lambda: gate.sleeping == 1)
+            assert await _inflight(client) == {"10.1.2.3": 1}
+            post.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await post
+            for _ in range(200):
+                if await _inflight(client) == {}:
+                    break
+                await asyncio.sleep(0.005)
+            assert await _inflight(client) == {}
+
+    asyncio.run(scenario())
+
+
+def test_reads_and_admin_calls_never_count_as_writes_in_flight(mock: MockJira) -> None:
+    async def scenario() -> None:
+        gate = _Gate()
+        async with _client(mock, gate) as client:
+            assert (await client.get("/rest/api/3/issue/WEB-1")).status_code == 200
+            put = await client.put("/_mock/write-delay", json={"min_ms": 1, "max_ms": 2})
+            assert put.status_code == 200
+            assert gate.sleeping == 0
+            assert await _inflight(client) == {}
+
+    asyncio.run(scenario())

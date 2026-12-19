@@ -364,3 +364,52 @@ So on c-4 under these limits, the application pods ran out of CPU, and neither t
 - The E2 rerun's audit was run by hand after the driver's Job timed out, with the same image, arguments and expectations.
 - A few figures were read by hand rather than by the driver: the re-reads of the mock, the audit Job's run time, one PgBouncer reading and the import timings. `observations.md` gives each command and its output.
 - The load generator keeps starting tasks until its total deadline, so a deadline can cut off submits that the server may still have created. In E2's first run that was 26 submits.
+
+### E3b on DigitalOcean
+
+The run followed the E3b protocol on 2026-12-19 in sfo2. The cluster was DigitalOcean Kubernetes 1.37.2 (`1.37.2-do.3`, the same Kubernetes release as on 2026-12-13 with a newer DigitalOcean patch) on two c-4 nodes with 3890m allocatable CPU each, and the database was Managed PostgreSQL 17 (db-s-1vcpu-2gb) behind PgBouncer. Docker on the laptop was not working, so the image was built inside the cluster with kaniko from commit bdedf51 (`sha256:4795aae5…`). The bytecode check found bytecode for 548 of the 548 modules the tool server and the CLI import. The cluster ran from 02:33 to 03:47Z and was then deleted. The records, summaries, audits, CPU samples, step logs and pod placements are in `results/cluster-run/doks/run-2/`, and the readings taken by hand are in `observations.md` there.
+
+The first attempt stopped at smoke: PgBouncer could not reach the database. The database's trusted-source rule for the cluster had been added while the cluster was still provisioning, before its nodes existed. After the rule was applied again, together with rules for the two nodes' public addresses, a pod reached the database. Which of the two changes fixed it is not known. The API and worker pods were restarted, and the run started over from fit (`attempt-1/run.log`). No E3 level ran in the failed attempt.
+
+Smoke finished 20 of 20 tasks (time to proposal p50 4.94 s), and its audit passed.
+
+#### Results by level
+
+Closed loop, scripted model, CPU limits of 4 on the API and worker pods. The 12-13 column is E3's throughput at the same level. Node CPU covers each level's load window and includes DigitalOcean's own pods. It can exceed 100% because a c-4 node has 4 vCPUs and only 3.89 of them are allocatable. CPU-seconds per finished task is the API, worker, mock and PgBouncer pods' CPU over the window, divided by the tasks that finished (`results/cluster-run/doks/e3b_table.py`):
+
+| Workers | Clients | Tasks | p50 (s) | p95 (s) | p99 (s) | Tasks/s | Tasks/s on 12-13 | Client errors | Node CPU, % of allocatable (3l8d9j / 3l8d9r) | CPU-s per finished task |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3 | 1 | 40 | 3.45 | 3.92 | 4.01 | 0.119 | 0.113 | 0 | 11.2 / 31.9 | 11.4 |
+| 3 | 4 | 40 | 4.78 | 6.38 | 6.97 | 0.324 | 0.301 | 0 | 28.8 / 88.0 | 13.5 |
+| 3 | 16 | 64 | 14.23 | 18.46 | 19.75 | 0.531 | 0.468 | 0 | 84.0 / 102.1 | 13.4 |
+| 3 | 64 | 256 | 61.64 | 68.81 | 70.31 | 0.493 | 0.476 | 0 | 99.0 / 103.0 | 14.7 |
+| 1 | 1 | 40 | 3.70 | 4.04 | 4.15 | 0.114 | 0.116 | 0 | 29.5 / 6.5 | 10.0 |
+| 1 | 4 | 40 | 5.60 | 6.40 | 9.82 | 0.295 | 0.202 | 0 | 89.8 / 12.4 | 12.8 |
+| 1 | 16 | 64 | 28.36 | 30.52 | 31.16 | 0.271 | 0.198 | 0 | 92.7 / 29.4 | 15.6 |
+| 1 | 64 | 256 | 129.72 | 135.20 | 137.81 | 0.213 | 0.055 | 64 | 99.1 / 76.8 | 28.8 |
+
+Every level's audit found 0 duplicate and 0 unauthorized writes. Every level but the last also found 0 wrong outcomes and 0 lost tasks. No API or worker pod was throttled in more than 1 scheduling period in any level's window, out of 640 to 8711 periods per pod.
+
+#### Ceilings
+
+- **3 workers: 0.531 tasks/s, at 16 clients.** At 64 clients every task finished, with no client error, at 0.493 tasks/s, so throughput did not rise by 10%. During the 16-client level one node ran at 102.1% of its allocatable CPU and the other at 84.0%, and no pod was throttled. By the protocol, a node binds.
+- **1 worker: 0.295 tasks/s, at 4 clients.** At 16 clients every task finished at 0.271 tasks/s, below it. During the 4-client level the worker used 3.08 cores, its node ran at 89.8% of allocatable, just under the protocol's 90%, and the worker was throttled in 1 of 1194 periods. By the protocol, neither a pod limit nor a node binds. What did bind was not measured.
+
+On 2026-12-13, E3 stopped at 0.476 tasks/s with 3 workers and 0.202 with 1. E3b differs from E3 in two ways, the CPU limits and the image, so neither change gets the credit for the difference. At E3's 3-worker peak, one node was already running two workers and an API pod at 3.72 of its 3.89 allocatable cores (see [E3b](#e3b-e3-again-with-higher-cpu-limits)). With the limits raised, E3b's 3-worker peak used 84.0% and 102.1% of the two nodes' allocatable CPU. These figures describe two c-4 nodes, not lockkeeper on other hardware.
+
+Across the levels with 4 or more clients that finished, each task cost 12.8 to 15.6 CPU-seconds of the application pods, and 13.4 at the 3-worker ceiling. This is the figure to start from when sizing other clusters. It was measured on c-4 CPUs, and it includes the API's and workers' polling, which runs whether or not tasks arrive.
+
+#### The overloaded level
+
+With 1 worker and 64 clients, the level hit its 900 s deadline, as it did on 2026-12-13. 245 tasks reached a proposal and 192 finished before the load ended; the deadline cut off 64. The audit found 0 duplicate and 0 unauthorized writes, 55 unfinished tasks and 42 wrong outcomes. The audit now reads task lifecycles before the mock, so a task still running counts as lost. All 42 wrong outcomes were among those 55 tasks: approved tasks whose write had not landed yet.
+
+At 03:47Z, under a minute after the driver read the audit's result, the same check was run again from a worker pod (`e3/e3w1n64/reread_lost.txt`). Of the 55 tasks, 44 were approved; each had since finished, and its write was in the mock exactly once. The other 11 were waiting for approvals their clients had abandoned, and none of them had written anything.
+
+#### Limits of E3b
+
+- One run, on one day, with the mock Jira and the scripted model. Two things changed from E3 (the CPU limits and the image), so the run does not say how much each contributed.
+- CPU was sampled every 30 s, so a level's window holds 3 to 29 sample intervals, and the shortest levels rest on the fewest.
+- The node shares include DigitalOcean's own pods, and the CPU-seconds per task include idle polling. Neither was separated out.
+- What bound the 1-worker ceiling was not measured: no profile was taken, and the worker's 4 task threads were not varied.
+- The image was built with kaniko in the cluster, not with Docker. It used the same Dockerfile and commit, and the bytecode check passed.
+

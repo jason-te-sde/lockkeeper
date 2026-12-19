@@ -103,11 +103,12 @@ Design records: [0001 gateway, not model](docs/design/0001-gateway-not-model.md)
 
 One image serves every role (API, worker, mock Jira, load generator and audit). Manifests for kind and DigitalOcean Kubernetes are in [`deploy/k8s/`](deploy/k8s/), and `python -m lockkeeper.cluster.driver` deploys, loads, kills and audits. The method, the pass criteria and every result are in [`docs/cluster-run.md`](docs/cluster-run.md).
 
-Measured on DigitalOcean Kubernetes on 2026-12-13: two c-4 nodes, Managed PostgreSQL behind PgBouncer, 3 workers and 2 API replicas, the mock Jira and a scripted model.
+Measured on DigitalOcean Kubernetes on 2026-12-13, with E3 repeated on 2026-12-19: two c-4 nodes, Managed PostgreSQL behind PgBouncer, 3 workers and 2 API replicas, the mock Jira and a scripted model.
 
 - **Worker kills.** Three phases of 600 tasks at 32 clients. 73 worker kills in all: 12 SIGKILLs, 49 forced pod deletions and 12 self-kills at the two crash points around a write. They interrupted 46 dispatched writes. Result: 0 duplicate writes, 0 unauthorized writes, 0 lost tasks.
 - **Rolling deploys.** Three worker and three API rollouts under a 1200-task load lost no task, and the load saw no failed request. An earlier attempt, stopped by its load deadline before it was valid, saw one failed submit just after an API rollout.
-- **Throughput.** With 3 workers, the system peaked at 0.48 tasks/s; with one client, a proposal took 3.7 s (p50). The application pods were CPU-bound on these nodes. The measured image compiled its Python modules at every process start. The image now ships bytecode, but that change was not measured on the cluster.
+- **Throughput.** With 3 workers, the system peaked at 0.48 tasks/s; with one client, a proposal took 3.7 s (p50). The application pods were CPU-bound on these nodes.
+- **Throughput with higher CPU limits.** On 2026-12-19, E3 was repeated with the API and worker CPU limits raised to a node's 4 vCPUs and an image that ships compiled bytecode. Throughput stopped at 0.53 tasks/s with 3 workers and 0.30 with 1. At the 3-worker peak, one node ran at 102% of its allocatable CPU and no pod was throttled. Each task cost 13 to 16 CPU-seconds across the application pods. With two changes at once, the run does not say how much each contributed.
 
 ## What L1 does not do
 

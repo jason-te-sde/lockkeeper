@@ -1,0 +1,64 @@
+{
+  "nodes": {
+    "lockkeeper-pool-3ttso3": {
+      "allocatable_cpu": "3890m",
+      "kubelet": "v1.37.2"
+    },
+    "lockkeeper-pool-3ttson": {
+      "allocatable_cpu": "3890m",
+      "kubelet": "v1.37.2"
+    }
+  },
+  "pods": [
+    {
+      "cpu_limit": "1",
+      "cpu_request": "250m",
+      "node": "lockkeeper-pool-3ttso3",
+      "phase": "Running",
+      "pod": "lockkeeper-api-76f9497cc9-wk2xl"
+    },
+    {
+      "cpu_limit": "2",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3ttso3",
+      "phase": "Running",
+      "pod": "lockkeeper-worker-644b5698fb-k26bg"
+    },
+    {
+      "cpu_limit": "1",
+      "cpu_request": "200m",
+      "node": "lockkeeper-pool-3ttso3",
+      "phase": "Running",
+      "pod": "mock-jira-8b9868946-hx68r"
+    },
+    {
+      "cpu_limit": "500m",
+      "cpu_request": "100m",
+      "node": "lockkeeper-pool-3ttso3",
+      "phase": "Running",
+      "pod": "pgbouncer-6cc5f55697-tkwz5"
+    },
+    {
+      "cpu_limit": "1",
+      "cpu_request": "250m",
+      "node": "lockkeeper-pool-3ttson",
+      "phase": "Running",
+      "pod": "lockkeeper-api-76f9497cc9-lx8s6"
+    },
+    {
+      "cpu_limit": "2",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3ttson",
+      "phase": "Running",
+      "pod": "lockkeeper-worker-644b5698fb-j87vj"
+    },
+    {
+      "cpu_limit": "2",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3ttson",
+      "phase": "Running",
+      "pod": "lockkeeper-worker-644b5698fb-m7mbf"
+    }
+  ],
+  "source": "kubectl get pods and get nodes, -o json, read by the driver's collect step after level e3w3n64"
+}

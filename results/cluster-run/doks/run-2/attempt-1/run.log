@@ -1,0 +1,6 @@
+2026-12-19T02:45:18Z start; HEAD bdedf51; image registry.digitalocean.com/lockkeeper-e3b-1219/lockkeeper:bdedf51; stop at 2026-12-19T05:45:00Z (10782 s)
+fit: ok (13 pods)
+2026-12-19T02:45:19Z fit exit 0
+driver: experiment failed: rollout of lockkeeper-api did not finish: error: timed out waiting for the condition
+2026-12-19T02:50:40Z experiment smoke: exit 2
+2026-12-19T02:50:40Z done rc=11

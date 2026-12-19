@@ -1,0 +1,8 @@
+2026-12-19T02:52:14Z start; HEAD bdedf51; image registry.digitalocean.com/lockkeeper-e3b-1219/lockkeeper:bdedf51; stop at 2026-12-19T05:45:00Z (10366 s)
+fit: ok (13 pods)
+2026-12-19T02:52:15Z fit exit 0
+2026-12-19T02:53:56Z experiment smoke: exit 0
+2026-12-19T02:54:03Z bytecode check: exit 0: 548 of 548 imported modules have bytecode
+2026-12-19T02:54:03Z experiment e3: start
+2026-12-19T03:46:24Z experiment e3: exit 1
+2026-12-19T03:46:24Z done rc=1

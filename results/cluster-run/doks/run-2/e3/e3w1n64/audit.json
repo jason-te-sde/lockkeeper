@@ -1,0 +1,2640 @@
+{
+  "authorized_writes": 766,
+  "crash": {
+    "interrupted_dispatches": 0,
+    "max_epoch": 2,
+    "reconcile_absent": 0,
+    "reconcile_found": 0,
+    "reconciles": 0,
+    "redispatches": 0
+  },
+  "duplicate_examples": [],
+  "duplicate_writes": 0,
+  "lifecycles": {
+    "awaiting_approval": 11,
+    "committed": 1,
+    "committing": 43,
+    "notified": 201
+  },
+  "lost": [
+    "lk-210df6cbbfb84f83",
+    "lk-c52ad28e92a34c62",
+    "lk-275fb9a484494e59",
+    "lk-980cf9d3dc5d49ad",
+    "lk-1ffec66db02f4e70",
+    "lk-3b876a55ef0b47bd",
+    "lk-1e8e60798c0e4395",
+    "lk-cdc97609a65b4492",
+    "lk-829c5c667b4942fe",
+    "lk-00e7ffee5af64243",
+    "lk-c216d4d5d513487c",
+    "lk-12682ca356fa4ee1",
+    "lk-d18c2ba16ba0405f",
+    "lk-7f346723f8de41b6",
+    "lk-e5b7940e9b014ee4",
+    "lk-08df925e95474f79",
+    "lk-91b3a46514b447a7",
+    "lk-2763f1cdfc8c4ac5",
+    "lk-2825f7cf1aac41f6",
+    "lk-a924451258eb484b",
+    "lk-9ab6d5850c494d00",
+    "lk-add73f1fb74342e9",
+    "lk-089a390982a04019",
+    "lk-44fc2dbaaede483b",
+    "lk-fda73bd219014543",
+    "lk-363b74488f6f4992",
+    "lk-4f7bc5e66dea4d80",
+    "lk-c516cdc422a64e39",
+    "lk-fc909505ffd4493f",
+    "lk-7b301cc7312e4fee",
+    "lk-d78b0390edc04179",
+    "lk-145316b198f04930",
+    "lk-e4b36a65b1f24c04",
+    "lk-89cb31fe60b0478b",
+    "lk-b26c56db89064ba0",
+    "lk-fa5b77b7d764424f",
+    "lk-7993fbb350344edd",
+    "lk-5d8e1142b71c4074",
+    "lk-62f7d16386cc4625",
+    "lk-4710d95e3aa640a4",
+    "lk-336aaaa23c774bbb",
+    "lk-353cecbe607b4b1b",
+    "lk-81c6207a23b543b8",
+    "lk-f13887cf15ea4068",
+    "lk-8bb076acb1bf4f5c",
+    "lk-71d80c0ace034103",
+    "lk-bd687d8eabb34ea1",
+    "lk-ec7b1298c0074ff2",
+    "lk-7b5663fa3fcc41cd",
+    "lk-50aea93a55134234",
+    "lk-7eb7e842cc4f4936",
+    "lk-b1b63da711984100",
+    "lk-c93e4b9373294370",
+    "lk-4a10d3648f50450d",
+    "lk-9e985d96811f448b"
+  ],
+  "lost_detail": {
+    "lk-00e7ffee5af64243": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-089a390982a04019": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-08df925e95474f79": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-12682ca356fa4ee1": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-145316b198f04930": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-1e8e60798c0e4395": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797652021260,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-1ffec66db02f4e70": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-210df6cbbfb84f83": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651897187,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-275fb9a484494e59": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-2763f1cdfc8c4ac5": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-2825f7cf1aac41f6": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-336aaaa23c774bbb": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-353cecbe607b4b1b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651900657,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-363b74488f6f4992": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-3b876a55ef0b47bd": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-44fc2dbaaede483b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-4710d95e3aa640a4": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651893189,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-4a10d3648f50450d": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651882365,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-4f7bc5e66dea4d80": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651873453,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-50aea93a55134234": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651880564,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-5d8e1142b71c4074": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-62f7d16386cc4625": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-71d80c0ace034103": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651871319,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-7993fbb350344edd": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651882975,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-7b301cc7312e4fee": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651879395,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-7b5663fa3fcc41cd": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651892721,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-7eb7e842cc4f4936": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797652022905,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-7f346723f8de41b6": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-81c6207a23b543b8": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-829c5c667b4942fe": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-89cb31fe60b0478b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ]
+      ],
+      "lease": {
+        "epoch": 2,
+        "expires_at_ms": 1797651993389,
+        "worker_id": "lockkeeper-worker-789667d5d-7tfgl"
+      },
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797652019227,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-8bb076acb1bf4f5c": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-91b3a46514b447a7": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-980cf9d3dc5d49ad": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651884275,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-9ab6d5850c494d00": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-9e985d96811f448b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651899276,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-a924451258eb484b": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-add73f1fb74342e9": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-b1b63da711984100": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-b26c56db89064ba0": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 3
+      }
+    },
+    "lk-bd687d8eabb34ea1": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-c216d4d5d513487c": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651890793,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-c516cdc422a64e39": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-c52ad28e92a34c62": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797652022484,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-c93e4b9373294370": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-cdc97609a65b4492": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651885896,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-d18c2ba16ba0405f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-d78b0390edc04179": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651871277,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-e4b36a65b1f24c04": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651869295,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-e5b7940e9b014ee4": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 1
+      }
+    },
+    "lk-ec7b1298c0074ff2": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-f13887cf15ea4068": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-fa5b77b7d764424f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ]
+      ],
+      "lease": null,
+      "notices": [],
+      "queue": {
+        "due_at_ms": 1797651890241,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-fc909505ffd4493f": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    },
+    "lk-fda73bd219014543": {
+      "events": [
+        [
+          "Submitted",
+          0
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ToolReturned",
+          1
+        ],
+        [
+          "ModelReplied",
+          1
+        ],
+        [
+          "ActionsPrepared",
+          1
+        ],
+        [
+          "ApprovalDecided",
+          -1
+        ],
+        [
+          "ActionDispatched",
+          2
+        ],
+        [
+          "ActionCommitted",
+          2
+        ],
+        [
+          "ModelReplied",
+          2
+        ],
+        [
+          "EffectDone",
+          2
+        ]
+      ],
+      "lease": null,
+      "notices": [
+        "finish"
+      ],
+      "queue": {
+        "due_at_ms": null,
+        "failures": 0,
+        "gen": 2
+      }
+    }
+  },
+  "pass": false,
+  "tasks": 256,
+  "terminal": 201,
+  "unauthorized_examples": [],
+  "unauthorized_writes": 0,
+  "wrong_outcomes": [
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-806",
+      "task_id": "lk-210df6cbbfb84f83"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-792",
+      "task_id": "lk-c52ad28e92a34c62"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-787",
+      "task_id": "lk-275fb9a484494e59"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-801",
+      "task_id": "lk-980cf9d3dc5d49ad"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-775",
+      "task_id": "lk-1ffec66db02f4e70"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-790",
+      "task_id": "lk-1e8e60798c0e4395"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-802",
+      "task_id": "lk-cdc97609a65b4492"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-780",
+      "task_id": "lk-00e7ffee5af64243"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-805",
+      "task_id": "lk-c216d4d5d513487c"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-770",
+      "task_id": "lk-089a390982a04019"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-777",
+      "task_id": "lk-44fc2dbaaede483b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-782",
+      "task_id": "lk-fda73bd219014543"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-778",
+      "task_id": "lk-363b74488f6f4992"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-796",
+      "task_id": "lk-4f7bc5e66dea4d80"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-774",
+      "task_id": "lk-c516cdc422a64e39"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-781",
+      "task_id": "lk-fc909505ffd4493f"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-799",
+      "task_id": "lk-7b301cc7312e4fee"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-795",
+      "task_id": "lk-d78b0390edc04179"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-776",
+      "task_id": "lk-145316b198f04930"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-794",
+      "task_id": "lk-e4b36a65b1f24c04"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-789",
+      "task_id": "lk-89cb31fe60b0478b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-771",
+      "task_id": "lk-b26c56db89064ba0"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-803",
+      "task_id": "lk-fa5b77b7d764424f"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-800",
+      "task_id": "lk-7993fbb350344edd"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-785",
+      "task_id": "lk-5d8e1142b71c4074"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-779",
+      "task_id": "lk-62f7d16386cc4625"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-807",
+      "task_id": "lk-4710d95e3aa640a4"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-784",
+      "task_id": "lk-336aaaa23c774bbb"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-810",
+      "task_id": "lk-353cecbe607b4b1b"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-773",
+      "task_id": "lk-81c6207a23b543b8"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-783",
+      "task_id": "lk-f13887cf15ea4068"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-788",
+      "task_id": "lk-8bb076acb1bf4f5c"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-793",
+      "task_id": "lk-71d80c0ace034103"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-786",
+      "task_id": "lk-bd687d8eabb34ea1"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-772",
+      "task_id": "lk-ec7b1298c0074ff2"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-804",
+      "task_id": "lk-7b5663fa3fcc41cd"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-797",
+      "task_id": "lk-50aea93a55134234"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-791",
+      "task_id": "lk-7eb7e842cc4f4936"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-769",
+      "task_id": "lk-b1b63da711984100"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-768",
+      "task_id": "lk-c93e4b9373294370"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-798",
+      "task_id": "lk-4a10d3648f50450d"
+    },
+    {
+      "decision": "approve",
+      "found": 0,
+      "tag": "e3w1n64-808",
+      "task_id": "lk-9e985d96811f448b"
+    }
+  ]
+}

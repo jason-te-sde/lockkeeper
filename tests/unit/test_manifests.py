@@ -1,6 +1,7 @@
 """Render the kustomize overlays and check the properties the experiments rely on."""
 
 import base64
+import copy
 import shutil
 import subprocess
 from pathlib import Path
@@ -41,7 +42,7 @@ def containers(dep: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
-@pytest.fixture(params=["kind", "doks"])
+@pytest.fixture(params=["kind", "doks", "doks-cpu"])
 def docs(request: pytest.FixtureRequest) -> list[dict[str, Any]]:
     return render(request.param)
 
@@ -228,3 +229,17 @@ def test_every_object_renders_in_the_lockkeeper_namespace(docs: list[dict[str, A
         if doc["kind"] == "Namespace":
             continue
         assert doc["metadata"].get("namespace") == "lockkeeper", doc["metadata"]["name"]
+
+
+def test_the_doks_cpu_overlay_raises_only_the_app_pods_cpu_limits() -> None:
+    plain = render("doks")
+    raised = render("doks-cpu")
+    app = ("lockkeeper-worker", "lockkeeper-api")
+    for name in app:
+        assert containers(deployment(raised, name))[0]["resources"]["limits"]["cpu"] == "4", name
+    # With those two limits put back, the render is exactly the doks overlay's.
+    restored = copy.deepcopy(raised)
+    for name in app:
+        limits = containers(deployment(restored, name))[0]["resources"]["limits"]
+        limits["cpu"] = containers(deployment(plain, name))[0]["resources"]["limits"]["cpu"]
+    assert restored == plain

@@ -1,0 +1,61 @@
+Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
+Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
+Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [395 kB]
+Fetched 9434 kB in 1s (7928 kB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following NEW packages will be installed:
+  tini
+0 upgraded, 1 newly installed, 0 to remove and 18 not upgraded.
+Need to get 267 kB of archives.
+After this operation, 749 kB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian bookworm/main amd64 tini amd64 0.19.0-1+b3 [267 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 267 kB in 0s (12.1 MB/s)
+Selecting previously unselected package tini.
+(Reading database ... 
+(Reading database ... 5%
+(Reading database ... 10%
+(Reading database ... 15%
+(Reading database ... 20%
+(Reading database ... 25%
+(Reading database ... 30%
+(Reading database ... 35%
+(Reading database ... 40%
+(Reading database ... 45%
+(Reading database ... 50%
+(Reading database ... 55%
+(Reading database ... 60%
+(Reading database ... 65%
+(Reading database ... 70%
+(Reading database ... 75%
+(Reading database ... 80%
+(Reading database ... 85%
+(Reading database ... 90%
+(Reading database ... 95%
+(Reading database ... 100%
+(Reading database ... 6701 files and directories currently installed.)
+Preparing to unpack .../tini_0.19.0-1+b3_amd64.deb ...
+Unpacking tini (0.19.0-1+b3) ...
+Setting up tini (0.19.0-1+b3) ...
+[36mINFO[0m[0040] Taking snapshot of full filesystem...        
+[36mINFO[0m[0041] WORKDIR /app                                 
+[36mINFO[0m[0041] Cmd: workdir                                 
+[36mINFO[0m[0041] Changed working directory to /app            
+[36mINFO[0m[0041] Creating directory /app with uid -1 and gid -1 
+[36mINFO[0m[0041] Taking snapshot of files...                  
+[36mINFO[0m[0041] COPY --from=builder /app/.venv /app/.venv    
+[36mINFO[0m[0042] Taking snapshot of files...                  
+[36mINFO[0m[0045] COPY eval/fixtures/ /app/fixtures/           
+[36mINFO[0m[0045] Taking snapshot of files...                  
+[36mINFO[0m[0045] ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 
+[36mINFO[0m[0045] USER 10001                                   
+[36mINFO[0m[0045] Cmd: USER                                    
+[36mINFO[0m[0045] ENTRYPOINT ["/usr/bin/tini", "--", "lockkeeper"] 
+[36mINFO[0m[0045] Pushing image to registry.digitalocean.com/lockkeeper-e3b-1219/lockkeeper:bdedf51 
+[36mINFO[0m[0049] Pushed registry.digitalocean.com/lockkeeper-e3b-1219/lockkeeper@sha256:4795aae583ab17e40b8b0c7f68be91b4825e4746a5bb992a92b5103fa3a01cbf 

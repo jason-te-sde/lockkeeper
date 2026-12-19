@@ -1,0 +1,9 @@
+2026-12-19T02:52:14.574061Z driver fit start
+2026-12-19T02:52:14.574488Z $ kubectl get nodes -o json
+2026-12-19T02:52:14.873975Z   rc=0
+2026-12-19T02:52:14.875093Z $ kubectl get pods --all-namespaces -o json
+2026-12-19T02:52:15.177128Z   rc=0
+2026-12-19T02:52:15.179058Z $ kubectl kustomize <repo>/deploy/k8s/overlays/doks-cpu
+2026-12-19T02:52:15.225746Z   rc=0
+2026-12-19T02:52:15.237267Z fit: fits=True unplaced=[]
+2026-12-19T02:52:15.237501Z driver fit exit 0

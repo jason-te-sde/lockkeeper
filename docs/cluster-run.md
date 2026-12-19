@@ -113,6 +113,42 @@ Reported per level:
 - throughput;
 - errors.
 
+### E3b: E3 again, with higher CPU limits
+
+Added on 2026-12-19, before the run. On DigitalOcean on 2026-12-13, E3's throughput stopped rising at about 0.48 tasks/s with 3 workers, and the API and worker pods were held at their CPU limits (see [Throughput](#throughput)). One node was also close to full. At 3 workers and 64 clients it held two workers and an API pod. The two workers were not throttled and used 1.52 cores each, and the API pod used 0.68: 3.72 of the node's 3.89 allocatable cores, before DigitalOcean's own pods (`results/cluster-run/doks/run-1/e3/e3w3n64/placement.json`, `cpu_table.py`). E3b asks where throughput stops when no pod limit binds first, and what limits it there.
+
+What changes from E3:
+- The API and worker pods' CPU limits rise from 1 and 2 cores to 4, the vCPU count of a c-4 node. The `doks-cpu` overlay changes only these two values. The requests stay at 250m and 500m, so the pods are placed as before.
+- The image is built from this branch's head when the run starts, not from 653703a, whose image no longer exists. The commit is recorded with the results. The build uses Docker on a laptop or, if Docker there is unavailable, kaniko inside the cluster, from the same commit either way.
+- Since 653703a the image compiles bytecode at build time (7176770), which cut the tool server's import from 0.98 to 0.63 s of CPU on a laptop (`results/cluster-run/doks/run-1/observations.md`). The image also has the run queue, worker drain and audit fixes made before the merge. So E3b differs from E3 in two ways, and a change in throughput is not credited to the limits alone.
+- After smoke and before E3, the bytecode check that CI runs (`scripts/check_image.sh`) runs against the image as a pod. E3b stops if any imported module lacks bytecode.
+- CPU is sampled every 30 s by `python -m lockkeeper.cluster.cpusample`. Each round reads every node's CPU time from the kubelet summary API (system pods included) and every pod's, plus each lockkeeper pod's throttling counters. Sampling starts before fit and stops when the run ends.
+
+What stays as in E3:
+- the cluster: 2 × c-4 in sfo2, Kubernetes 1.37 at the newest patch release offered on the day;
+- the database: managed PostgreSQL db-s-1vcpu-2gb behind PgBouncer in session mode, pool 40;
+- the replicas: 2 API pods, 3 workers with 4 threads each, 1 mock and 1 PgBouncer;
+- the mock's write delay of 300 to 1500 ms, and the scripted model;
+- the levels: 1, 4, 16 and 64 clients with 3 workers, then with 1, and max(4N, 40) tasks per level;
+- the 900 s deadline per level and 300 s per task, no rejections, and immediate approval.
+
+The run is fit, smoke, the bytecode check and E3, in that order. E1 and E2 are not repeated.
+
+**The ceiling.** For each worker count, a level counts if all its tasks finished with no client error. The ceiling is the highest throughput of a counted level, provided the next level up either raised throughput by less than 10% or did not count. If throughput still rose by 10% or more from 16 to 64 clients, no ceiling is claimed, and the 64-client throughput is reported as a lower bound.
+
+**What binds at the ceiling**, judged from the samples over that level's load window:
+- a pod limit, if an API or worker pod was throttled in 50% or more of its scheduling periods;
+- a node, if a node's CPU use was 90% or more of its allocatable CPU;
+- otherwise neither. That is reported as such, without a profile to say what did bind.
+
+Also reported per level, besides E3's fields:
+- CPU-seconds per finished task: the CPU time of the API, worker, mock and PgBouncer pods over the level's load window, divided by the tasks that finished;
+- each node's CPU use as a share of its allocatable CPU.
+
+A level's load window runs from the driver creating its load Job to the driver reading the Job's log, as recorded in `steps.log`.
+
+**Stop rules.** If E3b has not finished by 13:15Z, the run is stopped and only the finished levels are reported. Everything is deleted by 13:45Z, and the run's slot ends at 14:00Z.
+
 ### E4 (optional): a real model
 
 A few dozen tasks at 4–8 clients on `deepseek-v4-flash-0731`, reporting time to proposal and cost only. Spend is capped at $1.

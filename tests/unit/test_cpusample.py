@@ -168,3 +168,64 @@ def test_sampling_stops_when_the_watched_process_is_gone(
     monkeypatch.setattr(cpusample, "_alive", lambda pid: next(alive))
     rounds = cpusample.sample(driver.Ctx(tmp_path), interval_s=30, max_s=10**6, until_pid=42)
     assert rounds == 2
+
+
+def test_parse_summary_keeps_the_kubelets_own_timestamps() -> None:
+    doc = json.loads(json.dumps(SUMMARY))
+    doc["node"]["cpu"]["time"] = "2026-12-19T03:07:44Z"
+    doc["pods"][0]["cpu"]["time"] = "2026-12-19T03:07:43Z"
+    node, pods = cpusample.parse_summary(doc)
+    assert node == 9_000_000_000
+    assert pods[0]["cpu_time"] == "2026-12-19T03:07:43Z"
+    assert cpusample.summary_time(doc) == "2026-12-19T03:07:44Z"
+
+
+def test_parse_summary_tolerates_null_cpu_readings() -> None:
+    doc = {"node": {"cpu": {"usageCoreNanoSeconds": 1}}, "pods": [{"podRef": {}, "cpu": None}]}
+    assert cpusample.parse_summary(doc) == (1, [])
+    assert cpusample.parse_summary({"node": {"cpu": None}, "pods": []}) == (None, [])
+    assert cpusample.summary_time({"node": {"cpu": None}}) is None
+
+
+def test_a_node_without_allocatable_cpu_becomes_an_error_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(driver, "kube", fake_kube())
+    monkeypatch.setitem(NODES["items"][0], "status", {})
+    rows = cpusample.sample_round(driver.Ctx(tmp_path), "t")
+    assert ("summary n1", "KeyError") in [
+        (r["what"], r["error"]) for r in rows if r["kind"] == "error"
+    ]
+    assert [r["node"] for r in rows if r["kind"] == "node"] == ["n2"]
+
+
+def test_a_round_that_raises_is_recorded_and_sampling_goes_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = {"n": 0}
+
+    def broken(ctx: driver.Ctx, t: str) -> list[dict[str, Any]]:
+        calls["n"] += 1
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cpusample, "sample_round", broken)
+    monkeypatch.setattr("lockkeeper.cluster.cpusample.time.sleep", lambda s: None)
+    alive = iter([True, True, False])
+    monkeypatch.setattr(cpusample, "_alive", lambda pid: next(alive))
+    assert cpusample.sample(driver.Ctx(tmp_path), interval_s=30, max_s=10**6, until_pid=1) == 2
+    lines = [json.loads(x) for x in (tmp_path / "cpu_samples.jsonl").read_text().splitlines()]
+    assert [(r["kind"], r["what"], r["error"]) for r in lines] == [
+        ("error", "round", "RuntimeError")
+    ] * 2
+
+
+def test_round_times_keep_fractions_of_a_second(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(driver, "kube", fake_kube())
+    monkeypatch.setattr("lockkeeper.cluster.cpusample.time.sleep", lambda s: None)
+    alive = iter([True, False])
+    monkeypatch.setattr(cpusample, "_alive", lambda pid: next(alive))
+    cpusample.sample(driver.Ctx(tmp_path), interval_s=30, max_s=10**6, until_pid=1)
+    first = json.loads((tmp_path / "cpu_samples.jsonl").read_text().splitlines()[0])
+    assert "." in first["t"] and first["t"].endswith("Z")

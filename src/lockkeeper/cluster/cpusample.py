@@ -5,14 +5,16 @@ Run beside the driver:
     python -m lockkeeper.cluster.cpusample --out DIR [--context C] [--interval 30]
         [--max-s 14400] [--until-pid PID]
 
-Each round appends JSON lines to `DIR/cpu_samples.jsonl`, all with the round's UTC time `t`:
+Each round appends JSON lines to `DIR/cpu_samples.jsonl`, all with the round's start time `t`
+(UTC, to the millisecond). Node and pod rows also keep the kubelet's own time for the reading,
+`cpu_time`, when it reports one; reads within a round happen up to a few seconds after `t`.
 
 - `node`: the node's cumulative CPU time in nanoseconds (`usage_ns`) and its allocatable CPU
   in millicores, from the kubelet summary API (`/api/v1/nodes/NODE/proxy/stats/summary`);
 - `pod`: each pod's cumulative CPU time on that node, from the same read, system pods included;
 - `cgroup`: the counters in `/sys/fs/cgroup/cpu.stat` of each running pod in the lockkeeper
   namespace, read with `kubectl exec`, which show CPU throttling;
-- `error`: a read that failed, with the exception's type name only.
+- `error`: a read, or a whole round, that failed, with the exception's type name only.
 
 The counters are cumulative, so CPU use over a window is the difference between two rounds; a
 counter that goes down belongs to a restarted container. Sampling stops at `--max-s` or when
@@ -40,16 +42,29 @@ READ_TIMEOUT_S = 15.0
 
 
 def parse_summary(doc: Mapping[str, Any]) -> tuple[int | None, list[dict[str, Any]]]:
-    """Return the node's cumulative CPU nanoseconds and each pod's, from a kubelet summary."""
-    node = doc.get("node", {}).get("cpu", {}).get("usageCoreNanoSeconds")
+    """Return the node's cumulative CPU nanoseconds and each pod's, from a kubelet summary.
+
+    Each pod keeps the kubelet's own time for its reading (`cpu_time`) when it gives one.
+    """
+    node = ((doc.get("node") or {}).get("cpu") or {}).get("usageCoreNanoSeconds")
     pods = []
-    for pod in doc.get("pods", []):
-        used = (pod.get("cpu") or {}).get("usageCoreNanoSeconds")
+    for pod in doc.get("pods") or []:
+        cpu = pod.get("cpu") or {}
+        used = cpu.get("usageCoreNanoSeconds")
         if used is None:
             continue
-        ref = pod.get("podRef", {})
-        pods.append({"namespace": ref.get("namespace"), "pod": ref.get("name"), "usage_ns": used})
+        ref = pod.get("podRef") or {}
+        row = {"namespace": ref.get("namespace"), "pod": ref.get("name"), "usage_ns": used}
+        if cpu.get("time"):
+            row["cpu_time"] = cpu["time"]
+        pods.append(row)
     return (int(node) if node is not None else None), pods
+
+
+def summary_time(doc: Mapping[str, Any]) -> str | None:
+    """The kubelet's own time for the node's CPU reading, or None."""
+    time_: str | None = ((doc.get("node") or {}).get("cpu") or {}).get("time")
+    return time_
 
 
 def parse_cpu_stat(text: str) -> dict[str, int]:
@@ -87,31 +102,41 @@ def sample_round(ctx: driver.Ctx, t: str) -> list[dict[str, Any]]:
             text = driver.kube(
                 ctx, ["get", "--raw", path], namespaced=False, timeout_s=READ_TIMEOUT_S
             ).stdout
-            used, pods = parse_summary(json.loads(text))
-        except (subprocess.SubprocessError, OSError, ValueError) as exc:
+            doc = json.loads(text)
+            used, pods = parse_summary(doc)
+            allocatable = millicores(node["status"]["allocatable"]["cpu"])
+        except (
+            subprocess.SubprocessError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:
             rows.append(_error(t, f"summary {name}", exc))
             continue
         if used is not None:
-            allocatable = millicores(node["status"]["allocatable"]["cpu"])
-            rows.append(
-                {
-                    "t": t,
-                    "kind": "node",
-                    "node": name,
-                    "usage_ns": used,
-                    "allocatable_m": allocatable,
-                }
-            )
+            row = {
+                "t": t,
+                "kind": "node",
+                "node": name,
+                "usage_ns": used,
+                "allocatable_m": allocatable,
+            }
+            if summary_time(doc):
+                row["cpu_time"] = summary_time(doc)
+            rows.append(row)
         rows.extend({"t": t, "kind": "pod", "node": name, **pod} for pod in pods)
     try:
-        pods_doc = driver.kube_json(ctx, ["get", "pods"])
-    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        running = [
+            pod["metadata"]["name"]
+            for pod in driver.kube_json(ctx, ["get", "pods"])["items"]
+            if pod["status"].get("phase") == "Running"
+        ]
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
         rows.append(_error(t, "pods", exc))
         return rows
-    for pod in pods_doc["items"]:
-        if pod["status"].get("phase") != "Running":
-            continue
-        name = pod["metadata"]["name"]
+    for name in running:
         try:
             text = driver.kube(
                 ctx,
@@ -143,8 +168,12 @@ def sample(ctx: driver.Ctx, *, interval_s: float, max_s: float, until_pid: int |
         if until_pid is not None and not _alive(until_pid):
             break
         began = time.monotonic()
-        t = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for row in sample_round(ctx, t):
+        t = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        try:
+            rows = sample_round(ctx, t)
+        except Exception as exc:  # one bad round must not end the sampling
+            rows = [_error(t, "round", exc)]
+        for row in rows:
             ctx.append_json(SAMPLES, row)
         rounds += 1
         time.sleep(max(0.0, interval_s - (time.monotonic() - began)))

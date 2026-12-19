@@ -147,7 +147,7 @@ Also reported per level, besides E3's fields:
 
 A level's load window runs from the driver creating its load Job to the driver reading the Job's log, as recorded in `steps.log`.
 
-**Stop rules.** If E3b has not finished by 13:15Z, the run is stopped and only the finished levels are reported. Everything is deleted by 13:45Z, and the run's slot ends at 14:00Z.
+**Stop rules.** The run starts on 2026-12-19 at about 03:00Z. If it has not finished by 05:45Z, it is stopped and the finished levels are kept. Deletion starts by 06:00Z, and everything is deleted and checked by 06:30Z. Any levels left over then run on a new cluster with the same setup in a second slot, 10:00 to 14:00Z, with a 13:15Z stop; the results say which levels ran on which cluster.
 
 ### E4 (optional): a real model
 

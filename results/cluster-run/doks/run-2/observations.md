@@ -10,6 +10,28 @@ The cluster was created at 02:33:04 with DigitalOcean Kubernetes `1.37.2-do.3`, 
 
 Docker on the laptop was not working, so the image was built inside the cluster by a kaniko Job (`gcr.io/kaniko-project/executor:v1.23.2`) from commit `bdedf5142542ce8f19d1ff8a89cf5ec6f70c8210` of the public repository, with the repository's Dockerfile. It was pushed as `lockkeeper:bdedf51` with digest `sha256:4795aae583ab17e40b8b0c7f68be91b4825e4746a5bb992a92b5103fa3a01cbf`. The build took 49 s (`build/`).
 
+## The script that ran the driver
+
+A shell script on the laptop drove the run and wrote `run.log`. It started the sampler in the background with `--interval 30`, `--max-s` set to the seconds left until 05:45:00 (the protocol's stop time), and `--until-pid` set to its own process ID. Then it ran these, each killed if still running at 05:45:00, stopping at the first that failed:
+
+```
+python -m lockkeeper.cluster.driver fit --target doks-cpu --out run/fit
+python -m lockkeeper.cluster.driver experiment smoke --target doks-cpu --image IMAGE --dsn-file DSN --pull-secret-file AUTH --out run/smoke
+(the bytecode check, below)
+python -m lockkeeper.cluster.driver experiment e3 --target doks-cpu --image IMAGE --dsn-file DSN --pull-secret-file AUTH --out run/e3
+```
+
+The bytecode check ran the Python program from `scripts/check_image.sh` in a one-off pod instead of with Docker:
+
+```
+kubectl -n lockkeeper run check-image --rm -i --restart=Never --quiet --image=IMAGE \
+  --env=PYTHONDONTWRITEBYTECODE=1 \
+  --overrides='{"apiVersion":"v1","spec":{"imagePullSecrets":[{"name":"lockkeeper-pull"}]}}' \
+  --command -- python -c "$SCRIPT"
+```
+
+Its output is `check_image.txt`.
+
 ## Sampler dry run, 02:43:49 to 02:44:04
 
 Before the run, the sampler ran for two rounds 15 s apart (`sampler-dry-run/cpu_samples.jsonl`). Both rounds read both nodes and every pod from the kubelet summary API. The one failed read was `cpu.stat` in the kaniko build pod, whose image has no `cat`.

@@ -1,0 +1,113 @@
+{
+  "excluded": {},
+  "fits": true,
+  "free": {
+    "lockkeeper-pool-3l8d9j": {
+      "cpu_m": 3378,
+      "mem_b": 6115602432
+    },
+    "lockkeeper-pool-3l8d9r": {
+      "cpu_m": 3378,
+      "mem_b": 6115598336
+    }
+  },
+  "needed": {
+    "cpu_m": 3800,
+    "mem_b": 4160749568
+  },
+  "nodes": {
+    "lockkeeper-pool-3l8d9j": {
+      "allocatable": {
+        "cpu_m": 3890,
+        "mem_b": 6725873664
+      },
+      "other_pods": 9,
+      "used_by_other_pods": {
+        "cpu_m": 512,
+        "mem_b": 610271232
+      }
+    },
+    "lockkeeper-pool-3l8d9r": {
+      "allocatable": {
+        "cpu_m": 3890,
+        "mem_b": 6725869568
+      },
+      "other_pods": 5,
+      "used_by_other_pods": {
+        "cpu_m": 512,
+        "mem_b": 610271232
+      }
+    }
+  },
+  "placement": {
+    "job-audit": "lockkeeper-pool-3l8d9j",
+    "job-loadgen": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-api-0": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-api-1": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-api-surge": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-worker-0": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-worker-1": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-worker-2": "lockkeeper-pool-3l8d9j",
+    "lockkeeper-worker-surge": "lockkeeper-pool-3l8d9j",
+    "mock-jira-0": "lockkeeper-pool-3l8d9r",
+    "mock-jira-surge": "lockkeeper-pool-3l8d9r",
+    "pgbouncer-0": "lockkeeper-pool-3l8d9j",
+    "pgbouncer-surge": "lockkeeper-pool-3l8d9r"
+  },
+  "pods": {
+    "job-audit": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "job-loadgen": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-0": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-1": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-api-surge": {
+      "cpu_m": 250,
+      "mem_b": 268435456
+    },
+    "lockkeeper-worker-0": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-1": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-2": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "lockkeeper-worker-surge": {
+      "cpu_m": 500,
+      "mem_b": 536870912
+    },
+    "mock-jira-0": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "mock-jira-surge": {
+      "cpu_m": 200,
+      "mem_b": 268435456
+    },
+    "pgbouncer-0": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    },
+    "pgbouncer-surge": {
+      "cpu_m": 100,
+      "mem_b": 67108864
+    }
+  },
+  "target": "doks-cpu",
+  "unplaced": []
+}

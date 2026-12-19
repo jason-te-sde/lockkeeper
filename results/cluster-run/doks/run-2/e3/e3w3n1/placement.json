@@ -1,0 +1,57 @@
+{
+  "nodes": {
+    "lockkeeper-pool-3l8d9j": {
+      "allocatable_cpu": "3890m",
+      "kubelet": "v1.37.2"
+    },
+    "lockkeeper-pool-3l8d9r": {
+      "allocatable_cpu": "3890m",
+      "kubelet": "v1.37.2"
+    }
+  },
+  "pods": [
+    {
+      "cpu_limit": "4",
+      "cpu_request": "250m",
+      "node": "lockkeeper-pool-3l8d9j",
+      "pod": "lockkeeper-api-67c577fff8-b692k"
+    },
+    {
+      "cpu_limit": "4",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3l8d9j",
+      "pod": "lockkeeper-worker-789667d5d-7tfgl"
+    },
+    {
+      "cpu_limit": "4",
+      "cpu_request": "250m",
+      "node": "lockkeeper-pool-3l8d9r",
+      "pod": "lockkeeper-api-67c577fff8-sq8jt"
+    },
+    {
+      "cpu_limit": "4",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3l8d9r",
+      "pod": "lockkeeper-worker-789667d5d-6tktq"
+    },
+    {
+      "cpu_limit": "4",
+      "cpu_request": "500m",
+      "node": "lockkeeper-pool-3l8d9r",
+      "pod": "lockkeeper-worker-789667d5d-hr774"
+    },
+    {
+      "cpu_limit": "1",
+      "cpu_request": "200m",
+      "node": "lockkeeper-pool-3l8d9r",
+      "pod": "mock-jira-788dd6fc7c-xx84t"
+    },
+    {
+      "cpu_limit": "500m",
+      "cpu_request": "100m",
+      "node": "lockkeeper-pool-3l8d9r",
+      "pod": "pgbouncer-6cc5f55697-lpwx4"
+    }
+  ],
+  "source": "the driver's collect step after this phase (kubectl get pods and get nodes)"
+}

@@ -1,0 +1,34 @@
+{"allocatable_m": 3890, "kind": "node", "node": "lockkeeper-pool-3l8d9j", "t": "2026-12-19T02:43:49Z", "usage_ns": 73640233000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "coredns-69d4d7b45f-9qhqn", "t": "2026-12-19T02:43:49Z", "usage_ns": 235772000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "konnectivity-agent-6c469b7fb9-9h69h", "t": "2026-12-19T02:43:49Z", "usage_ns": 194567000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "doks-telemetry-config-reloader-289lb", "t": "2026-12-19T02:43:49Z", "usage_ns": 141621000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "hubble-relay-657b6f4f95-txwgz", "t": "2026-12-19T02:43:49Z", "usage_ns": 192070000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "konnectivity-agent-6c469b7fb9-5ctr9", "t": "2026-12-19T02:43:49Z", "usage_ns": 188568000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "csi-do-node-72fk7", "t": "2026-12-19T02:43:49Z", "usage_ns": 88565000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "do-node-agent-szwtt", "t": "2026-12-19T02:43:49Z", "usage_ns": 233416000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "cilium-h7lqv", "t": "2026-12-19T02:43:49Z", "usage_ns": 18792629000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "hubble-ui-6847f97485-2lq7q", "t": "2026-12-19T02:43:49Z", "usage_ns": 216331000}
+{"allocatable_m": 3890, "kind": "node", "node": "lockkeeper-pool-3l8d9r", "t": "2026-12-19T02:43:49Z", "usage_ns": 60887656000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "coredns-69d4d7b45f-rb499", "t": "2026-12-19T02:43:49Z", "usage_ns": 229434000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "csi-do-node-zpjjw", "t": "2026-12-19T02:43:49Z", "usage_ns": 82114000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "doks-telemetry-config-reloader-7pcft", "t": "2026-12-19T02:43:49Z", "usage_ns": 121727000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "do-node-agent-lm97c", "t": "2026-12-19T02:43:49Z", "usage_ns": 193478000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "cilium-bg8fv", "t": "2026-12-19T02:43:49Z", "usage_ns": 17404691000}
+{"allocatable_m": 3890, "kind": "node", "node": "lockkeeper-pool-3l8d9j", "t": "2026-12-19T02:44:04Z", "usage_ns": 75044111000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "cilium-h7lqv", "t": "2026-12-19T02:44:04Z", "usage_ns": 19244393000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "hubble-ui-6847f97485-2lq7q", "t": "2026-12-19T02:44:04Z", "usage_ns": 217028000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "konnectivity-agent-6c469b7fb9-9h69h", "t": "2026-12-19T02:44:04Z", "usage_ns": 206985000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "konnectivity-agent-6c469b7fb9-5ctr9", "t": "2026-12-19T02:44:04Z", "usage_ns": 200478000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "do-node-agent-szwtt", "t": "2026-12-19T02:44:04Z", "usage_ns": 233416000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "doks-telemetry-config-reloader-289lb", "t": "2026-12-19T02:44:04Z", "usage_ns": 141621000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "hubble-relay-657b6f4f95-txwgz", "t": "2026-12-19T02:44:04Z", "usage_ns": 197106000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "coredns-69d4d7b45f-9qhqn", "t": "2026-12-19T02:44:04Z", "usage_ns": 263401000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9j", "pod": "csi-do-node-72fk7", "t": "2026-12-19T02:44:04Z", "usage_ns": 89078000}
+{"allocatable_m": 3890, "kind": "node", "node": "lockkeeper-pool-3l8d9r", "t": "2026-12-19T02:44:04Z", "usage_ns": 63555587000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "doks-telemetry-config-reloader-7pcft", "t": "2026-12-19T02:44:04Z", "usage_ns": 121727000}
+{"kind": "pod", "namespace": "lockkeeper", "node": "lockkeeper-pool-3l8d9r", "pod": "build-image-6rhdv", "t": "2026-12-19T02:44:04Z", "usage_ns": 0}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "cilium-bg8fv", "t": "2026-12-19T02:44:04Z", "usage_ns": 17831127000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "coredns-69d4d7b45f-rb499", "t": "2026-12-19T02:44:04Z", "usage_ns": 246457000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "csi-do-node-zpjjw", "t": "2026-12-19T02:44:04Z", "usage_ns": 82349000}
+{"kind": "pod", "namespace": "kube-system", "node": "lockkeeper-pool-3l8d9r", "pod": "do-node-agent-lm97c", "t": "2026-12-19T02:44:04Z", "usage_ns": 193478000}
+{"error": "CalledProcessError", "kind": "error", "t": "2026-12-19T02:44:04Z", "what": "cpu.stat build-image-6rhdv"}

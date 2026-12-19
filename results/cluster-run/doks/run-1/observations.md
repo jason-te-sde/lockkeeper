@@ -4,7 +4,7 @@ The driver wrote everything else in this directory. The readings below were take
 
 ## Cluster version
 
-The create request asked for DigitalOcean Kubernetes `1.37.2-do.1` with two `c-4` nodes in sfo2. DigitalOcean accepted it and created the cluster at 17:08:55. The node list was not saved, so the version the nodes reported is not recorded.
+The create request asked for DigitalOcean Kubernetes `1.37.2-do.1` with two `c-4` nodes in sfo2. DigitalOcean accepted it and created the cluster at 17:08:55. The driver's collect step saved the node list but it was left out of these results for size; `e3/e3w3n64/placement.json` keeps from it the version each node's kubelet reported, v1.37.2, and where each pod ran.
 
 ## PgBouncer during E1, 17:41:25
 

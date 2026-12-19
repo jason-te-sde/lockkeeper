@@ -15,4 +15,5 @@ These files come from outside the driver:
 - `pgbouncer_stats.log`: PgBouncer's own once-a-minute statistics lines from 20:09Z to the end. Its log rotates within minutes under this load, so earlier lines were gone.
 - `e2-rerun/e2/audit-long.json`: the rerun's audit. The driver's audit Job hit its 240 s deadline, and the same Job was created again by hand with a 1200 s deadline. The driver's own `outcome.json` for the rerun records the timeout.
 - `run-1/observations.md`: the readings taken by hand while the cluster was up, each with its command and output.
+- `run-1/e3/e3w3n64/placement.json`: which node each running pod was on after level e3w3n64, with its CPU request and limit and each node's allocatable CPU and kubelet version. It was extracted on 2026-12-19 from the pod and node lists that the driver's collect step saved, which are not kept here.
 - `cpu_table.py`: prints each pod's CPU use and throttling per window from `cpu_stat.jsonl`; the CPU table in `docs/cluster-run.md` summarizes its output.

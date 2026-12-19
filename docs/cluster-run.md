@@ -158,6 +158,15 @@ python -m lockkeeper.cluster.driver experiment e2 --target doks --image REF --ds
 python -m lockkeeper.cluster.driver experiment e3 --target doks --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
 ```
 
+E3b uses the `doks-cpu` target, with the CPU sampler started first and told to stop when the driver exits:
+
+```bash
+python -m lockkeeper.cluster.cpusample --out out/cpu --max-s 14400 --until-pid DRIVER_PID
+python -m lockkeeper.cluster.driver fit --target doks-cpu --out out/
+python -m lockkeeper.cluster.driver experiment smoke --target doks-cpu --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
+python -m lockkeeper.cluster.driver experiment e3 --target doks-cpu --image REF --dsn-file DSN --pull-secret-file AUTH.json --out out/
+```
+
 `DSN` is a file holding the managed database's own connection string, `postgresql://USER:PASSWORD@HOST:PORT/DBNAME?sslmode=require`. The driver splits it into the Secret `lockkeeper-upstream`, which PgBouncer reads, and the Secret `lockkeeper-db`, whose DSN points the application at `pgbouncer:5432`. `AUTH.json` is the Docker config JSON (`{"auths": {...}}`) that DigitalOcean's container registry returns. It is optional: when given, the driver stores it as the Secret `lockkeeper-pull` and makes it the image pull secret of the `default` ServiceAccount, so the Deployments and the driver's Jobs can pull the private image. Neither file is written under `--out`.
 
 The parameters are the `PARAMS` block in `src/lockkeeper/cluster/driver.py`. Each phase directory holds `records.jsonl`, `summary.json`, `client_errors.json`, `expect.jsonl`, `audit.json`, `outcome.json`, `kills.jsonl` or `rollouts.jsonl`, and `collect/` (nodes, pods, events, restart counts and their change since the phase began, and kill-hook lines from worker logs). `experiment.json` lists every phase and marks any that did not run.

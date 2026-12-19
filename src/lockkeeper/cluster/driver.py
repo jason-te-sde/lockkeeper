@@ -266,6 +266,15 @@ def apply(ctx: Ctx, manifest: Mapping[str, Any] | str) -> None:
     kube(ctx, ["apply", "-f", "-"], input=text, timeout_s=120)
 
 
+TARGETS = ("kind", "doks", "doks-cpu")
+"""Overlays the driver deploys. Every `doks*` target runs against a managed database."""
+
+
+def is_doks(target: str) -> bool:
+    """Whether the target is a DigitalOcean overlay, which needs the managed database's DSN."""
+    return target.startswith("doks")
+
+
 def overlay_path(target: str) -> Path:
     """Return the kustomize overlay for a target."""
     return REPO / "deploy" / "k8s" / "overlays" / target
@@ -416,11 +425,11 @@ def deploy(
     pull_secret_file: Path | None = None,
 ) -> int:
     """Create the namespace and Secrets, apply the overlay and wait for every rollout."""
-    if target == "doks" and dsn_file is None:
-        raise DriverError("deploy --target doks needs --dsn-file")
+    if is_doks(target) and dsn_file is None:
+        raise DriverError(f"deploy --target {target} needs --dsn-file")
     upstream: dict[str, str] | None = None
     pooled = ""
-    if target == "doks" and dsn_file is not None:
+    if is_doks(target) and dsn_file is not None:
         dsn = dsn_file.read_text(encoding="utf-8").strip()
         register_secret(dsn)
         upstream, pooled = split_dsn(dsn)
@@ -428,7 +437,7 @@ def deploy(
         register_secret(quote(upstream["password"], safe=""))
         register_secret(pooled)
     pull: dict[str, Any] | None = None
-    if target == "doks" and pull_secret_file is not None:
+    if is_doks(target) and pull_secret_file is not None:
         text = pull_secret_file.read_text(encoding="utf-8")
         register_secret(text)
         register_secret(text.strip())
@@ -1748,9 +1757,9 @@ def _parser() -> argparse.ArgumentParser:
         return sub.add_parser(name, parents=[common], **kw)
 
     p = add("fit")
-    p.add_argument("--target", choices=("kind", "doks"), required=True)
+    p.add_argument("--target", choices=TARGETS, required=True)
     p = add("deploy")
-    p.add_argument("--target", choices=("kind", "doks"), required=True)
+    p.add_argument("--target", choices=TARGETS, required=True)
     p.add_argument("--image", required=True)
     p.add_argument("--dsn-file", type=Path, default=None)
     p.add_argument("--pull-secret-file", type=Path, default=None)
@@ -1786,7 +1795,7 @@ def _parser() -> argparse.ArgumentParser:
     add("collect")
     p = add("experiment")
     p.add_argument("name", choices=("smoke", "e1", "e2", "e3"))
-    p.add_argument("--target", choices=("kind", "doks"), required=True)
+    p.add_argument("--target", choices=TARGETS, required=True)
     p.add_argument("--image", required=True)
     p.add_argument("--dsn-file", type=Path, default=None)
     p.add_argument("--pull-secret-file", type=Path, default=None)

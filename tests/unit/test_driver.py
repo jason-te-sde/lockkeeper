@@ -423,6 +423,7 @@ def deploy_doks(
     tmp_path: Path,
     dsn: str = MANAGED,
     pull: str | None = None,
+    target: str = "doks",
 ) -> tuple[Fake, Path]:
     fake = install(monkeypatch, deploy_responder())
     dsn_file = tmp_path / "dsn"
@@ -431,7 +432,7 @@ def deploy_doks(
     args = [
         "deploy",
         "--target",
-        "doks",
+        target,
         "--image",
         "reg/lockkeeper:1",
         "--dsn-file",
@@ -1963,3 +1964,28 @@ def test_a_phase_without_kills_reports_no_awaiting_counts(
     install(monkeypatch, cluster)
     out = driver.phase(driver.Ctx(tmp_path), "r", clients=2, tasks=2, deadline_s=60)
     assert "awaiting_at_kills" not in out.facts
+
+
+def test_the_doks_cpu_target_deploys_with_the_same_secrets_as_doks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "raised").mkdir()
+    plain, _ = deploy_doks(monkeypatch, tmp_path / "plain")
+    raised, _ = deploy_doks(monkeypatch, tmp_path / "raised", target="doks-cpu")
+    assert sent_secrets(raised).keys() == sent_secrets(plain).keys()
+    for name in ("lockkeeper-upstream", "lockkeeper-db"):  # lockkeeper-keys is random each time
+        assert sent_secrets(raised)[name] == sent_secrets(plain)[name]
+
+
+def test_the_doks_cpu_target_needs_a_dsn_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install(monkeypatch, deploy_responder())
+    with pytest.raises(driver.DriverError, match="dsn-file"):
+        driver.deploy(driver.Ctx(tmp_path), "doks-cpu", "reg/lockkeeper:1", None, None)
+
+
+def test_the_doks_cpu_target_renders_its_own_overlay() -> None:
+    assert driver.overlay_path("doks-cpu").name == "doks-cpu"
+    assert (driver.overlay_path("doks-cpu") / "kustomization.yaml").is_file()

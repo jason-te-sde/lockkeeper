@@ -1,0 +1,23 @@
+# The doks overlay with the API and worker CPU limits raised to 4, the vCPU count of a c-4
+# node, so that the node and not a pod limit caps their CPU. Requests are unchanged, so the
+# pods are placed as in the doks overlay. Used by the E3 re-run in docs/cluster-run.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: lockkeeper
+resources:
+  - ../doks
+patches:
+  - target:
+      kind: Deployment
+      name: lockkeeper-worker
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "4"
+  - target:
+      kind: Deployment
+      name: lockkeeper-api
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "4"

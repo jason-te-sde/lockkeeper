@@ -228,4 +228,5 @@ def test_round_times_keep_fractions_of_a_second(
     monkeypatch.setattr(cpusample, "_alive", lambda pid: next(alive))
     cpusample.sample(driver.Ctx(tmp_path), interval_s=30, max_s=10**6, until_pid=1)
     first = json.loads((tmp_path / "cpu_samples.jsonl").read_text().splitlines()[0])
-    assert "." in first["t"] and first["t"].endswith("Z")
+    assert "." in first["t"]
+    assert first["t"].endswith("Z")
